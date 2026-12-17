@@ -1,0 +1,493 @@
+from math import *
+import random, subprocess as sp, concurrent.futures as cf, sys, os
+from pathlib import Path
+
+D = '#181826'
+
+
+def path(d, c=D, op=1):
+  op_a = f' fill-opacity="{op:.2f}"' if op != 1 else ''
+  return f'<path fill="{c}"{op_a} d="{d}"/>'
+
+
+def oval(x, y, r, h, c=D, op=1):
+  op_a = f' fill-opacity="{op:.2f}"' if op != 1 else ''
+  return f'<ellipse cx="{x}" cy="{y}" rx="{r}" ry="{h}" fill="{c}"{op_a}/>'
+
+
+def grad(i, a, b, atr=''):
+  return f'<linearGradient id="{i}" {atr}><stop stop-color="{a}"/><stop offset="1" stop-color="{b}"/></linearGradient>'
+
+
+def group(t, s):
+  return f'<g transform="{t}">{s}</g>'
+
+
+def strokes(ds, c, w, op=1, extra=''):
+  if not ds:
+    return ''
+  op_a = f' stroke-opacity="{op:.2f}"' if op != 1 else ''
+  ex = f' {extra}' if extra else ''
+  return f'<path d="{ds}" fill="none" stroke="{c}" stroke-width="{w}" stroke-linecap="round" stroke-linejoin="round"{op_a}{ex}/>'
+
+
+def ll2xyz(lat, lon):
+  la, lo = radians(lat), radians(lon)
+  return cos(la) * sin(lo), -sin(la), cos(la) * cos(lo)
+
+
+def xyz2ll(x, y, z):
+  return degrees(asin(max(-1.0, min(1.0, -y)))), degrees(atan2(x, z))
+
+
+def proj(lat, lon, rot=0):
+  la, lo = radians(lat), radians(lon + rot)
+  return cos(la) * sin(lo), -sin(la), cos(la) * cos(lo)
+
+
+def in_eye_zone(lat, lon):
+  x, y, z = proj(lat, lon, 0)
+  return z <= 0.16 or (abs(24 * x) < 13 and -10 < 24 * y < 8)
+
+
+def spot(lat, lon, R, rot, c, op=1, dx=0, dy=0):
+  x, y, z = proj(lat, lon, rot)
+  if z <= 0.04:
+    return ''
+  return (
+      f'<ellipse transform="translate({24 * x + dx:.2f} {24 * y + dy:.2f}) '
+      f'rotate({degrees(atan2(y, x)):.1f})" rx="{R * z:.2f}" ry="{R:.2f}" '
+      f'fill="{c}" fill-opacity="{op:.2f}"/>'
+  )
+
+
+def slerp_pts(a, b, n=24):
+  ax, ay, az = ll2xyz(*a)
+  bx, by, bz = ll2xyz(*b)
+  dot = max(-1.0, min(1.0, ax * bx + ay * by + az * bz))
+  om = acos(dot)
+  if om < 1e-6:
+    return [a, b]
+  so = sin(om)
+  pts = []
+  for k in range(n + 1):
+    t = k / n
+    wa, wb = sin((1 - t) * om) / so, sin(t * om) / so
+    pts.append(xyz2ll(wa * ax + wb * bx, wa * ay + wb * by, wa * az + wb * bz))
+  return pts
+
+
+def sphline(latlons, rot, c, w, op=1, extra='', sub=24):
+  if len(latlons) < 2:
+    return ''
+  samples = []
+  if sub > 1:
+    for a, b in zip(latlons, latlons[1:]):
+      seg = slerp_pts(a, b, sub)
+      if samples:
+        samples.extend(seg[1:])
+      else:
+        samples.extend(seg)
+  else:
+    samples = latlons
+  runs = []
+  cur = []
+  prev = None
+  for lat, lon in samples:
+    x, y, z = proj(lat, lon, rot)
+    if z > 0:
+      if prev is not None and prev[2] <= 0:
+        t = prev[2] / (prev[2] - z)
+        lx = prev[0] + t * (x - prev[0])
+        ly = prev[1] + t * (y - prev[1])
+        cur.append((24 * lx, 24 * ly))
+      cur.append((24 * x, 24 * y))
+    else:
+      if prev is not None and prev[2] > 0:
+        t = prev[2] / (prev[2] - z)
+        lx = prev[0] + t * (x - prev[0])
+        ly = prev[1] + t * (y - prev[1])
+        cur.append((24 * lx, 24 * ly))
+      if len(cur) >= 2:
+        runs.append(cur)
+      cur = []
+    prev = (x, y, z)
+  if len(cur) >= 2:
+    runs.append(cur)
+  ds = ' '.join(
+      'M' + ' L'.join(f'{px:.2f},{py:.2f}' for px, py in run)
+      for run in runs
+  )
+  return strokes(ds, c, w, op, extra)
+
+
+def smallcircle(clat, clon, ang, n=96):
+  ar = radians(ang)
+  sa, ca = sin(ar), cos(ar)
+  cla, clo = radians(clat), radians(clon)
+  sx, cx = sin(cla), cos(cla)
+  sy, cy = sin(clo), cos(clo)
+  pts = []
+  for k in range(n + 1):
+    phi = tau * k / n
+    x0, y0, z0 = sa * cos(phi), sa * sin(phi), ca
+    y1 = y0 * cx - z0 * sx
+    z1 = y0 * sx + z0 * cx
+    x2 = x0 * cy + z1 * sy
+    z2 = -x0 * sy + z1 * cy
+    pts.append(xyz2ll(x2, y1, z2))
+  return pts
+
+
+def sphpoly(corners, rot, c, op=1, sub=18):
+  pts = []
+  for a, b in zip(corners, corners[1:] + corners[:1]):
+    pts.extend(slerp_pts(a, b, sub)[:-1])
+  verts = []
+  for lat, lon in pts:
+    x, y, z = proj(lat, lon, rot)
+    if z <= 0:
+      n = hypot(x, y) or 1.0
+      x, y = 1.08 * x / n, 1.08 * y / n
+    verts.append(f'{24 * x:.2f},{24 * y:.2f}')
+  return 'M' + ' '.join(verts) + 'Z'
+
+
+def ray_crater(lat, lon, R, rot, spot_c, ray_c, n_rays, seed, r_lo=8, r_hi=14, ray_op=0.75):
+  rng = random.Random(seed)
+  out = spot(lat, lon, R, rot, spot_c)
+  for k in range(n_rays):
+    az = tau * (k + rng.uniform(-0.18, 0.18)) / n_rays
+    dist = rng.uniform(r_lo, r_hi)
+    dlat = dist * cos(az)
+    dlon = dist * sin(az) / max(0.3, cos(radians(lat)))
+    out += sphline([(lat, lon), (lat + dlat, lon + dlon)], rot, ray_c, 0.45, ray_op, sub=8)
+  return out
+
+
+def arm(r0, r1, sweep, wmax, phase, n=64, pw=0.6):
+  L, R = [], []
+  for k in range(n + 1):
+    t = k / n
+    r = r0 * (r1 / r0) ** t
+    a = radians(phase + sweep * t)
+    wd = wmax * sin(pi * t) ** pw * (1 - 0.35 * t)
+    nx, ny = cos(a), sin(a)
+    L.append((r * nx + nx * wd / 2, r * ny + ny * wd / 2))
+    R.append((r * nx - nx * wd / 2, r * ny - ny * wd / 2))
+  return 'M' + ' '.join(f'{x:.2f},{y:.2f}' for x, y in L + R[::-1]) + 'Z'
+
+
+def moon(i, x, y, r, a, o, w, f, sc=1):
+  if sc <= 0:
+    return ''
+  u, v, h, j = o
+  x += u * (1 - cos(w)) + v * sin(w)
+  y += h * (1 - cos(w)) + j * sin(w)
+  pts = []
+  for k in range(180):
+    t = k * pi / 90
+    z = 24 + 0.58 * sin(3 * t + i) + 0.32 * cos(5 * t - i) + 0.22 * sin(8 * t + i) + 0.18 * cos(17 * t + i)
+    pts.append(f'{z * cos(t):.3f},{z * sin(t) * 0.945:.3f}')
+  d = 'M' + ' '.join(pts) + 'Z'
+  s = path(d)
+  b = ''
+  plume = ''
+  rot = 6 * sin(w + i)
+
+  if i == 3:  # Io, sulfur calderas + erupting plume
+    for pts_cluster in [
+        [(-34, -14, 4.2), (-29, -8, 3.1), (-38, -5, 2.7)],
+        [(28, -28, 3.9), (34, -22, 2.8), (23, -23, 2.6)],
+        [(-25, 36, 4.0), (-20, 44, 3.0), (-30, 42, 2.5)],
+        [(26, 20, 3.6), (32, 27, 2.7), (21, 25, 2.5)],
+    ]:
+      patch = ''.join(spot(la, lo, rr, rot, '#f9e2af') for la, lo, rr in pts_cluster)
+      b += f'<g fill-opacity="0.88">{patch}</g>'
+    # Pele red ring
+    b += spot(-18, -40, 7.0, rot, '#eba0ac')
+    b += spot(-18, -40, 5.4, rot, D)
+    b += spot(-18, -40, 1.5, rot, '#fab387')
+    # Loki Patera
+    b += spot(12, 38, 5.0, rot, '#f9e2af')
+    b += spot(12, 38, 3.8, rot, D)
+    b += spot(12, 38, 1.1, rot, '#f9e2af')
+    # Prometheus near right limb
+    b += spot(-4, 58, 3.0, rot, '#fab387')
+    b += spot(-4, 58, 1.1, rot, '#f9e2af')
+    # 5 hotspot dots
+    for la, lo, rr, hc in [
+        (-42, 12, 1.2, '#fab387'),
+        (36, -6, 1.1, '#f38ba8'),
+        (8, -54, 1.3, '#fab387'),
+        (-34, 48, 0.9, '#f38ba8'),
+        (24, 52, 1.0, '#fab387'),
+    ]:
+      b += spot(la, lo, rr, rot, hc)
+    # Plume outside clip, pointing up-left
+    canopy_sy = 0.9 + 0.1 * sin(2 * w)
+    pg = path('M-.9 0 L0 -9.2 L.9 0Z', D)
+    pg += group(f'scale(1 {canopy_sy:.3f})', strokes('M-7 0 Q-7 -9.5 0 -10 Q7 -9.5 7 0', D, 0.95, 0.85))
+    for k in range(7):
+      tp = (2 * f / 192 + k / 7) % 1
+      uu = 0.45 + 0.55 * ((k * 3) % 7) / 6
+      sig = 1 if k % 2 == 0 else -1
+      px = sig * 7.5 * uu * tp
+      py = -36 * uu * tp * (1 - tp)
+      pr = 0.72 * (1 - 0.5 * tp)
+      pop = 1 - tp
+      pg += f'<circle cx="{px:.2f}" cy="{py:.2f}" r="{pr:.2f}" fill="{D}" fill-opacity="{pop:.2f}"/>'
+    plume = group('rotate(-35) translate(0 -23)', pg)
+
+  elif i == 2:  # Europa, double ridges, cycloid, chaos, Pwyll
+    for p0, p1 in [((-60, -80), (55, 75)), ((35, -95), (-25, 95)), ((70, 15), (-55, -35)), ((-5, -90), (40, 60))]:
+      b += sphline([p0, p1], rot, '#f2cdcd', 1.9, 0.9)
+      b += sphline([p0, p1], rot, D, 0.6, 1.0)
+    for p0, p1 in [((-45, 5), (50, -65)), ((15, -80), (-65, 35)), ((-20, -75), (65, 25))]:
+      b += sphline([p0, p1], rot, '#89dceb', 0.85)
+    cyc = [(-45 + 4.5 * abs(sin(4 * pi * k / 79)), -70 + 120 * k / 79) for k in range(80)]
+    b += sphline(cyc, rot, '#89dceb', 0.9, sub=1)
+    # Conamara Chaos
+    b += spot(-8, 42, 4.6, rot, '#eba0ac', 0.48)
+    for la, lo, rr in [(-11, 38, 1.2), (-5, 45, 1.3), (-9, 47, 1.0), (-4, 39, 0.9), (-13, 44, 1.1)]:
+      b += spot(la, lo, rr, rot, '#cdd6f4', 0.92)
+    # Pwyll ray crater
+    b += ray_crater(-23, -25, 1.5, rot, '#f5e0dc', '#f5e0dc', 6, 202, 8, 12, 0.78)
+
+  elif i == 8:  # Ganymede, cross-cutting grooved sulci, polar cap, Osiris
+    reg1 = [(-22, -88), (-16, -28), (-20, 26), (-14, 88), (-42, 88), (-48, 22), (-40, -32), (-46, -88)]
+    reg2 = [(46, -86), (54, -46), (26, 4), (10, -14), (22, -74)]
+    for j, (reg, ang_deg) in enumerate([(reg1, 8), (reg2, -48)]):
+      rd = sphpoly(reg, rot, '#6c7086')
+      cid = f'g{i}r{j}'
+      b += f'<clipPath id="{cid}"><path d="{rd}"/></clipPath>'
+      b += path(rd, '#6c7086')
+      lines = ''
+      ca, sa = cos(radians(ang_deg)), sin(radians(ang_deg))
+      for m in range(-7, 8):
+        off = m * 1.65
+        clat, clon = (-30, 0) if j == 0 else (30, -38)
+        p0 = (clat + off * ca - 55 * sa, clon - off * sa - 55 * ca)
+        p1 = (clat + off * ca + 55 * sa, clon - off * sa + 55 * ca)
+        lines += sphline([p0, p1], rot, '#b4befe', 0.6, 0.85, sub=16)
+      b += f'<g clip-path="url(#{cid})">{lines}</g>'
+    # North polar frost cap
+    cap = smallcircle(90, 0, 36, 72)
+    cap_pts = []
+    for lat, lon in cap:
+      px, py, pz = proj(lat, lon, rot)
+      if pz >= -0.02:
+        cap_pts.append((24 * px, 24 * py))
+    if cap_pts:
+      cap_pts.sort(key=lambda pt: pt[0])
+      cap_d = 'M-26,-26 L' + ' L'.join(f'{px:.2f},{py:.2f}' for px, py in cap_pts) + ' L26,-26 Z'
+      b += path(cap_d, '#cdd6f4', 0.42)
+    # Osiris bright ray crater
+    b += ray_crater(-20, 30, 1.8, rot, '#f5e0dc', '#cdd6f4', 8, 808, 8, 14, 0.8)
+    # 4 small dark-floored craters
+    for la, lo, rr in [(34, 42, 1.8), (-46, -12, 1.6), (12, 56, 1.5), (-32, -52, 1.7)]:
+      b += spot(la, lo, rr, rot, '#b4befe', 0.85) + spot(la, lo, rr * 0.65, rot, D)
+
+  elif i == 10:  # Callisto, Valhalla & Asgard multi-ring basins + saturated craters
+    # Valhalla
+    b += spot(15, -35, 5.0, rot, '#f2d5cf', 0.9)
+    for ang, op in [(14, 0.9), (20, 0.75), (27, 0.6), (35, 0.45)]:
+      b += sphline(smallcircle(15, -35, ang, 72), rot, '#baa0ae', 0.75, op, 'stroke-dasharray="7 1.6 3 1.2"', sub=1)
+    # Asgard
+    b += spot(32, 60, 2.5, rot, '#f2d5cf', 0.9)
+    for ang, op in [(8, 0.85), (12, 0.65)]:
+      b += sphline(smallcircle(32, 60, ang, 56), rot, '#baa0ae', 0.65, op, 'stroke-dasharray="5 1.4 2.5 1"', sub=1)
+    # ~38 craters using deterministic Random(10)
+    rng = random.Random(10)
+    placed = 0
+    tries = 0
+    while placed < 38 and tries < 500:
+      tries += 1
+      la = rng.uniform(-76, 76)
+      lo = rng.uniform(-78, 78)
+      if in_eye_zone(la, lo) or hypot(la - 15, lo + 35) < 11 or hypot(la - 32, lo - 60) < 7:
+        continue
+      u = rng.random()
+      R = 0.6 + 2.6 * u ** 3
+      b += spot(la, lo, R, rot, '#f2d5cf', 0.85)
+      b += spot(la, lo, R * 0.72, rot, D, 1.0, 0.18 * R, -0.18 * R)
+      if R > 2.0:
+        b += spot(la, lo, 0.22 * R, rot, '#f2d5cf')
+      placed += 1
+
+  if b:
+    rim_g = (
+        f'<linearGradient id="rim{i}" gradientUnits="userSpaceOnUse" '
+        f'x1="-17" y1="17" x2="17" y2="-17" gradientTransform="rotate({-a})">'
+        f'<stop offset="0" stop-color="#f5c2e7" stop-opacity="0"/>'
+        f'<stop offset=".55" stop-color="#f5c2e7" stop-opacity="0"/>'
+        f'<stop offset="1" stop-color="#f5c2e7" stop-opacity=".9"/>'
+        f'</linearGradient>'
+    )
+    lighting = (
+        group(f'rotate({-a})', f'<rect x="-26" y="-26" width="52" height="52" fill="url(#shade)"/>')
+        + strokes(d, f'url(#rim{i})', 2.4)
+    )
+    s += rim_g + f'<clipPath id="m{i}"><path d="{d}"/></clipPath><g clip-path="url(#m{i})">{b}{lighting}</g>'
+
+  if plume:
+    s += plume
+
+  lid = min(1, max(0, (abs(f - [38, 100, 162, 108][i % 4]) - 1) / 3)) if i in [2, 3, 8, 10] else 1
+  if lid:
+    halos = ''
+    eyes = ''
+    for sign in [-1, 1]:
+      X = sign * 6.45
+      Y = -1 + 7 * (1 - lid)
+      if i in [2, 3, 8, 10]:
+        halos += oval(X, Y, 7.7, 7.55 * lid + 1.4)
+      eyes += oval(X, Y, 6.3, 7.55 * lid, 'url(#eye)') + oval(X - sign * 1.7 + (1 if x < 960 else -1) * 1.25, Y + 1.25 * lid, 2.75, 2.95 * lid)
+    s += halos + eyes
+  sc_s = r / 24 if sc == 1 else f'{r / 24 * sc:.4f}'
+  return group(f'translate({x} {y}) rotate({a}) scale({sc_s})', s)
+
+
+moons = [
+    (748, 379, 8, -15, (-2.1, 0.5, 5.8, 0.4)),
+    (733, 409, 11, 9, (-1.4, 1.3, 4.8, -1.8)),
+    (748, 444, 18, 5, (-1.7, -0.9, 3.3, 2.9)),
+    (729, 493, 24, -7, (-2.1, -1, 4.7, 4.5)),
+    (782, 477, 17, -12, (0.2, -2, -1.7, 4.6)),
+    (764, 536, 14, 10, (-1.2, 1.1, 4.7, -2.1)),
+    (1161, 343, 10, -8, (1.5, 1.6, 4.4, -4.4)),
+    (1180, 382, 12, 12, (-1.2, 1.6, 5.6, 2.4)),
+    (1154, 417, 27, -14, (-1.2, 1.6, 5.5, 2.4)),
+    (1194, 403, 13, -6, (2, 0.5, 0.2, 5.7)),
+    (1177, 596, 24, 11, (0.2, 1.9, -4, 1.6)),
+    (1215, 586, 14, -9, (0.2, 1.9, -4, 1.7)),
+    (1155, 551, 9, -6, (-2.1, 1.2, -6.9, 1.6)),
+]
+
+
+def collar_path(cx, cy, rx, ry, g_w, g_e):
+  pts = []
+  for k in range(180):
+    t = tau * k / 180
+    kk = 1 + g_w * exp(-((t - pi) / 0.32) ** 2) + g_e * exp(-(min(t, tau - t) / 0.3) ** 2)
+    px = cx + rx * kk * cos(t)
+    py = cy + ry * sin(t) * (1 - 0.25 * (kk - 1))
+    pts.append(f'{px:.2f},{py:.2f}')
+  return 'M' + ' '.join(pts) + 'Z'
+
+
+def scene(f, anim=None):
+  f %= 192
+  w = tau * f / 192
+  s = '<svg xmlns="http://www.w3.org/2000/svg" width="3840" height="2160" viewBox="0 0 1920 1080">'
+  s += grad('sky', '#B795FC', '#F7C1E6', 'gradientUnits="userSpaceOnUse" x1="650" y1="850" x2="1270" y2="230"')
+  s += grad('eye', '#cba6f7', '#f5c2e7')
+  s += (
+      f'<radialGradient id="shade" cx=".68" cy=".32" r=".78">'
+      f'<stop offset=".42" stop-color="{D}" stop-opacity="0"/>'
+      f'<stop offset="1" stop-color="{D}" stop-opacity=".82"/>'
+      f'</radialGradient>'
+  )
+  s += (
+      '<radialGradient id="stormg" cx=".5" cy=".5" r=".55">'
+      '<stop offset="0" stop-color="#fab387"/>'
+      '<stop offset=".6" stop-color="#f2a6a0"/>'
+      '<stop offset="1" stop-color="#e78a9b"/>'
+      '</radialGradient>'
+  )
+  s += f'<rect width="1920" height="1080" fill="{D}"/>'
+  if anim is not None:
+    if anim['disc'] <= 0:
+      return (s + '</svg>').encode()
+    s += f'<g transform="translate(960 540) scale({anim["disc"]:.4f}) translate(-960 -540)">'
+  s += '<clipPath id="disc"><circle cx="960" cy="540" r="308"/></clipPath><g clip-path="url(#disc)"><rect width="1920" height="1080" fill="url(#sky)"/>'
+  s += grad('cut', '#B795FC', '#F7C1E6', 'gradientUnits="userSpaceOnUse" x1="-362" y1="44" x2="345" y2="-477"')
+  C = 'url(#cut)'
+  p = '<clipPath id="ball"><circle r="222"/></clipPath><g clip-path="url(#ball)">' + oval(0, 0, 225, 225)
+  for band in [
+      'M-175 -167 Q-60 -140 16 -151 T174 -167 Q62 -137 16 -143 Q-60 -135 -175 -167',
+      'M-210 -134 C-141 -116 -94 -126 -26 -116 S117 -115 213 -138 L212 -124 C132 -101 77 -112 54 -103 Q42 -99 62 -99 C-17 -92 -81 -116 -120 -109 Q-158 -106 -210 -120Z',
+      'M-235 -91 C-162 -75 -157 -86 -87 -76 Q-49 -71 -30 -76 C-3 -82 16 -68 45 -70 S117 -66 235 -89 L235 -81 C114 -60 63 -62 37 -62 S-8 -76 -30 -70 C-81 -56 -124 -83 -165 -76 Q-193 -74 -235 -83Z',
+      'M-233 -43 C-178 -42 -153 -28 -96 -37 C-63 -42 -30 -19 -8 -31 C-28 -25 -42 -40 -15 -39 C24 -38 41 -21 104 -32 Q135 -39 162 -33 T236 -45 V-18 C172 -2 157 -27 112 -14 S31 -13 14 -15 C-44 -24 -44 -6 -81 -19 Q-101 -26 -138 -19 T-233 -25Z',
+      'M-216 0 Q-151 -4 -129 -8 T-53 -2 C-125 -10 -112 6 -216 0',
+      'M-236 27 C-191 33 -165 22 -119 29 S-49 26 -29 31 C3 39 11 19 42 16 S99 30 143 24 Q191 16 235 24 V38 C156 23 131 53 64 40 S-5 55 -45 43 S-113 44 -154 39 T-236 40Z',
+      'M-229 76 C-169 88 -132 60 -88 74 S-19 67 10 65 C55 64 92 69 122 59 Q168 48 230 62 V69 Q157 58 124 69 C71 83 47 71 14 77 S-59 92 -92 82 S-156 96 -229 84Z',
+  ]:
+    p += path(band, C)
+  for X, Y, R in [(-128, -52, 10), (-105, -53, 4), (88, -48, 14), (-51, 58, 11), (-24, 57, 5), (156, 44, 6), (-62, -131, 7)]:
+    p += oval(X, Y, R, R * 0.32, C)
+
+  # Wake festoons (west of GRS, in dark belt)
+  for k, (fx, fy, sc, ph) in enumerate([(-20, 50, 0.95, 15), (-37, 51, 1.05, 15), (-69, 49, 0.95, 35)]):
+    fd = path(arm(8.5, 2.0, 250, 2.4, ph, 48, 0.65), C)
+    p += group(f'translate({fx + 2 * sin(w + k):.2f} {fy}) scale({sc} {sc * 0.52:.3f}) rotate({15 * sin(w + k):.2f})', fd)
+
+  # Great Red Spot vortex
+  storm_sc = 1 if anim is None else anim['storm']
+  if storm_sc > 0:
+    spin = 0 if anim is None else anim['spin']
+    st = path(collar_path(66, 44, 60, 34, 0.44, 0.12), D)
+    st += path(collar_path(66, 44, 54, 29, 0.34, 0.06), C)
+    for k, (ex, ey, erx, ery) in enumerate([(11, 42.5, 3.2, 1.4), (4, 44.8, 2.5, 1.1), (-1.5, 43.4, 1.9, 0.9)]):
+      st += group(f'translate({ex + 1.5 * sin(w + k):.2f} {ey}) rotate({20 * sin(w + k):.2f})', oval(0, 0, erx, ery, D))
+    st += oval(66, 44, 46, 23, 'url(#stormg)')
+    st += '<ellipse cx="66" cy="44" rx="46" ry="23" fill="none" stroke="#983e61" stroke-width="1.4" stroke-opacity=".55"/>'
+
+    # Layered spiral arms with differential rotation
+    arms_svg = ''
+    layers = [
+        ([0, 180], 44, 20, 200, 5.5, '#983e61', 0.50, -180 * f / 192, 0.5),
+        ([0, 60, 120, 180, 240, 300], 45, 34, 70, 1.3, '#f5e0dc', 0.50, -120 * f / 192, 0.33),
+        ([0, 120, 240], 36, 9, 260, 6.5, '#983e61', 1.00, -240 * f / 192, 0.67),
+        ([60, 180, 300], 31, 13, 200, 2.6, '#ffdbc0', 0.90, -240 * f / 192, 0.67),
+        ([0], 18, 2, 400, 5.5, '#983e61', 1.00, -360 * f / 192, 1.0),
+    ]
+    for phases, r0, r1, sweep, wmax, col, op, theta, mult in layers:
+      layer_paths = ''.join(path(arm(r0, r1, sweep, wmax, ph), col, op) for ph in phases)
+      arms_svg += group(f'translate(66 44) scale(1 .5) rotate({theta + spin * mult:.2f})', layer_paths)
+    st += '<clipPath id="grs"><ellipse cx="66" cy="44" rx="46" ry="23"/></clipPath>'
+    st += f'<g clip-path="url(#grs)">{arms_svg}</g>'
+    st += oval(66, 44, 3.5, 1.75, '#f9e2af', 0.85)
+    st_tr = f'translate({1.2 * sin(w):.3f} 0)'
+    if anim is not None:
+      st_tr += f' translate(66 44) scale({storm_sc:.4f}) translate(-66 -44)'
+    p += group(st_tr, st)
+
+  pt = 'translate(960 743) rotate(-9)' if anim is None else f'translate(960 {743 + anim["dy"]:.2f}) rotate(-9)'
+  s += group(pt, p + '</g>') + '</g>'
+  s += f'<circle cx="960" cy="540" r="309" stroke="{D}" stroke-width="4" fill="none"/>'
+  for i, m in enumerate(moons):
+    s += moon(i, *m, w, f, 1 if anim is None else anim['sprites'][i])
+  for i, (x, y, r) in enumerate([(705, 459, 5), (807, 397, 3), (1126, 365, 4), (1227, 487, 5), (1197, 642, 3)]):
+    if anim is None:
+      s += group(f'translate({x} {y}) scale({r * (.88 + .12 * cos(w + 2 * i))})', path('M0 -1.3 Q.1 -.1 1 0 Q.1 .1 0 1.3 Q-.1 .1 -1 0 Q-.1 -.1 0 -1.3'))
+    else:
+      ss = anim['stars'][i]
+      if ss > 0:
+        s += group(f'translate({x} {y}) scale({r * (.88 + .12 * cos(w + 2 * i)) * ss:.4f})', path('M0 -1.3 Q.1 -.1 1 0 Q.1 .1 0 1.3 Q-.1 .1 -1 0 Q-.1 -.1 0 -1.3'))
+  if anim is not None:
+    s += '</g>'
+  return (s + '</svg>').encode()
+
+
+if __name__ == '__main__':
+  os.chdir(Path(__file__).parent)
+  assert scene(0) == scene(192)
+  Path('planet.svg').write_bytes(scene(0))
+  if 'build' in sys.argv:
+    def render(i):
+      return sp.check_output(['rsvg-convert'], input=scene(i))
+    with cf.ThreadPoolExecutor(6) as pool, sp.Popen(
+        'ffmpeg -loglevel error -y -framerate 24 -f image2pipe -c:v png -i - '
+        '-vf scale=out_color_matrix=smpte170m:out_range=tv,format=yuv420p '
+        '-c:v libx264 -threads 10 -preset veryfast -crf 12 -profile:v high -level:v 6.0 '
+        '-g 240 -bf 0 -sc_threshold 0 -colorspace smpte170m -color_primaries smpte170m '
+        '-color_trc smpte170m -color_range tv '
+        '-x264-params colorprim=smpte170m:transfer=smpte170m:colormatrix=smpte170m '
+        '-movflags +faststart+write_colr 5-jupiter.mp4'.split(),
+        stdin=sp.PIPE,
+    ) as enc:
+      for frame in pool.map(render, range(192)):
+        enc.stdin.write(frame)
+    assert enc.returncode == 0
+    sp.check_call('ffmpeg -loglevel error -y -i 5-jupiter.mp4 -frames:v 1 -pix_fmt bgra -lossless 1 5-jupiter.webp'.split())
