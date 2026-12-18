@@ -233,42 +233,45 @@ def moon(i, x, y, r, a, o, w, f, sc=1):
         (24, 52, 1.0, '#fab387'),
     ]:
       b += spot(la, lo, rr, rot, hc)
-    # Plume outside clip, pointing up-left (filled billowing silhouette)
-    PA = -55
+    # Limb vent glow (clipped inside Io's contour) + subtle translucent plume behind Io's limb
     b2 = 2 * w
-    cx = 0.3 * sin(b2)
-    column = path(
-        f'M-3.0 0.6 Q-1.2 0 -1.1 -3.5 Q{-1 + cx:.2f} -6.5 {-1.6 + cx:.2f} -8.2 '
-        f'L{1.6 + cx:.2f} -8.2 Q{1 + cx:.2f} -6.5 1.1 -3.5 Q1.2 0 3.0 0.6Z',
-        D,
+    vg = 1 + 0.08 * sin(b2)
+    b += group(
+        'rotate(-38) translate(0 -23)',
+        oval(0, 0.4, f'{2.0 * vg:.2f}', 0.85, '#fab387', 0.85) + oval(0, 0.3, f'{1.0 * vg:.2f}', 0.45, '#f9e2af', 0.95),
     )
-    rising = ''
-    for k in range(3):
-      tp = (2 * f / 192 + k / 3) % 1
-      rising += f'<circle cx="{cx * tp:.2f}" cy="{-1 - 7 * tp:.2f}" r="{0.9 + 0.9 * tp:.2f}" fill="{D}"/>'
-    canopy = f'<circle cx="0" cy="-10.2" r="{2.6 * (1 + 0.06 * sin(b2)):.2f}" fill="{D}"/>'
-    for k, phi in enumerate((-160, -137, -113, -90, -67, -43, -20)):
-      pr = (1.9 + 0.7 * sin(radians(phi + 180)) ** 2) * (1 + 0.08 * sin(b2 + k))
-      canopy += (
-          f'<circle cx="{5.8 * cos(radians(phi)):.2f}" cy="{-8.2 + 4.2 * sin(radians(phi)):.2f}" '
-          f'r="{pr:.2f}" fill="{D}"/>'
-      )
-    body = column + rising + canopy
-    la = radians(-(a + PA))
-    lx, ly = 0.48 * cos(la) + 0.48 * sin(la), 0.48 * sin(la) - 0.48 * cos(la)
-    pg = group(f'translate({lx:.3f} {ly:.3f})', body.replace(f'fill="{D}"', 'fill="#f9e2af"'))
-    pg += body
-    for side in (-1, 1):
-      for k in range(6):
-        tp = (2 * f / 192 + k / 6 + (0.08 if side > 0 else 0)) % 1
-        ex = side * (6.4 + 2.2 * tp ** 0.7)
-        ey = -7.6 + 8.1 * tp ** 2
-        er = 0.8 * (1 - tp)
-        if er > 0.05:
-          pg += f'<circle cx="{ex:.2f}" cy="{ey:.2f}" r="{er:.2f}" fill="{D}"/>'
-    vg = 1 + 0.1 * sin(b2)
-    pg += oval(0, 0.6, f'{1.6 * vg:.2f}', 0.6, '#fab387') + oval(0, 0.5, f'{0.7 * vg:.2f}', 0.3, '#f9e2af')
-    plume = group(f'rotate({PA}) translate(0 -23)', pg)
+    pg = (
+        '<radialGradient id="plume_haze" gradientUnits="userSpaceOnUse" cx="0" cy="-2.2" r="5.6">'
+        '<stop offset="0" stop-color="#f9e2af" stop-opacity=".75"/>'
+        '<stop offset=".45" stop-color="#fab387" stop-opacity=".48"/>'
+        '<stop offset=".82" stop-color="#eba0ac" stop-opacity=".22"/>'
+        '<stop offset="1" stop-color="#eba0ac" stop-opacity="0"/>'
+        '</radialGradient>'
+        '<linearGradient id="plume_jet" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="-6.4">'
+        '<stop offset="0" stop-color="#f9e2af" stop-opacity=".92"/>'
+        '<stop offset=".55" stop-color="#fab387" stop-opacity=".62"/>'
+        '<stop offset="1" stop-color="#eba0ac" stop-opacity="0"/>'
+        '</linearGradient>'
+    )
+    sx, sy = 1.0 + 0.03 * sin(b2), 0.94 + 0.06 * sin(b2)
+    umbrella = (
+        path('M-4.9 1.2 C-4.8 -4.4 -2.6 -6.2 0 -6.2 C2.6 -6.2 4.8 -4.4 4.9 1.2 Z', '#983e61', 0.22)
+        + path('M-5.2 1.2 C-5.1 -4.8 -2.8 -6.6 0 -6.6 C2.8 -6.6 5.1 -4.8 5.2 1.2 Z', 'url(#plume_haze)')
+        + path('M-1.2 1.2 Q-0.6 -2.6 -2.6 -5.0 Q0 -6.1 2.6 -5.0 Q0.6 -2.6 1.2 1.2 Z', 'url(#plume_jet)')
+        + path('M-3.7 -2.9 Q0 -6.7 3.7 -2.9 Q0 -5.2 -3.7 -2.9 Z', '#ffdbc0', 0.58)
+    )
+    pg += group(f'scale({sx:.3f} {sy:.3f})', umbrella)
+    for k in range(7):
+      tp = (2 * f / 192 + k / 7) % 1
+      uu = 0.55 + 0.45 * ((k * 3) % 7) / 6
+      sig = 1 if k % 2 == 0 else -1
+      px = sig * 5.4 * uu * tp
+      py = -25.0 * uu * tp * (1 - tp)
+      pr = 0.52 * (1 - 0.45 * tp)
+      pop = 0.90 * sin(pi * tp)
+      scol = ('#f9e2af', '#fab387', '#ffdbc0')[k % 3]
+      pg += f'<circle cx="{px:.2f}" cy="{py:.2f}" r="{pr:.2f}" fill="{scol}" fill-opacity="{pop:.2f}"/>'
+    plume = group('rotate(-38) translate(0 -22.2)', pg)
 
   elif i == 2:  # Europa, double ridges, cycloid, chaos, Pwyll
     for p0, p1 in [((-60, -80), (55, 75)), ((35, -95), (-25, 95)), ((70, 15), (-55, -35)), ((-5, -90), (40, 60))]:
@@ -362,7 +365,7 @@ def moon(i, x, y, r, a, o, w, f, sc=1):
     s += rim_g + f'<clipPath id="m{i}"><path d="{d}"/></clipPath><g clip-path="url(#m{i})">{b}{lighting}</g>'
 
   if plume:
-    s += plume
+    s = plume + s
 
   lid = min(1, max(0, (abs(f - [38, 100, 162, 108][i % 4]) - 1) / 3)) if i in [2, 3, 8, 10] else 1
   if lid:
