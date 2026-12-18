@@ -178,6 +178,15 @@ def arm(r0, r1, sweep, wmax, phase, n=64, pw=0.6):
   return 'M' + ' '.join(f'{x:.2f},{y:.2f}' for x, y in L + R[::-1]) + 'Z'
 
 
+def blob(R, harm, n=144):
+  pts = []
+  for j in range(n):
+    t = tau * j / n
+    r = R + sum(a * sin(k * t + ph) for a, k, ph in harm)
+    pts.append(f'{r * cos(t):.2f},{r * sin(t):.2f}')
+  return 'M' + ' '.join(pts) + 'Z'
+
+
 def moon(i, x, y, r, a, o, w, f, sc=1):
   if sc <= 0:
     return ''
@@ -426,14 +435,46 @@ def scene(f, anim=None):
   storm_sc = 1 if anim is None else anim['storm']
   if storm_sc > 0:
     spin = 0 if anim is None else anim['spin']
+    ring_d = collar_path(66, 44, 54, 29, 0.34, 0.06)
     st = path(collar_path(66, 44, 60, 34, 0.44, 0.12), D)
-    st += path(collar_path(66, 44, 54, 29, 0.34, 0.06), C)
+    st += path(ring_d, C)
     for k, (ex, ey, erx, ery) in enumerate([(11, 42.5, 3.2, 1.4), (4, 44.8, 2.5, 1.1), (-1.5, 43.4, 1.9, 0.9)]):
       st += group(f'translate({ex + 1.5 * sin(w + k):.2f} {ey}) rotate({20 * sin(w + k):.2f})', oval(0, 0, erx, ery, D))
-    st += oval(66, 44, 46, 23, 'url(#stormg)')
-    st += '<ellipse cx="66" cy="44" rx="46" ry="23" fill="none" stroke="#983e61" stroke-width="1.4" stroke-opacity=".55"/>'
 
-    # Layered spiral arms with differential rotation
+    th_o = -180 * f / 192 + spin * 0.5
+    cf = f'translate(66 44) scale(1 .5) rotate({th_o:.2f})'
+    bd = blob(46, [(1.3, 6, 0.4), (0.9, 10, 1.7), (0.5, 14, 2.9)])
+    st += f'<clipPath id="grsring"><path d="{ring_d}"/></clipPath>'
+    st += f'<clipPath id="grs"><path transform="{cf}" d="{bd}"/></clipPath>'
+    st += (
+        '<radialGradient id="grsshade" gradientUnits="userSpaceOnUse" cx="86" cy="30" r="64">'
+        '<stop offset=".35" stop-color="#983e61" stop-opacity="0"/>'
+        '<stop offset="1" stop-color="#983e61" stop-opacity=".6"/>'
+        '</radialGradient>'
+    )
+    st += (
+        '<linearGradient id="grsrim" gradientUnits="userSpaceOnUse" x1="40" y1="66" x2="94" y2="22">'
+        '<stop offset="0" stop-color="#ffdbc0" stop-opacity="0"/>'
+        '<stop offset=".55" stop-color="#ffdbc0" stop-opacity="0"/>'
+        '<stop offset="1" stop-color="#ffdbc0" stop-opacity=".95"/>'
+        '</linearGradient>'
+    )
+
+    # Ring flow lines + peach out-streamers (clipped to grsring)
+    ring_flow = ''
+    for erx, ery, off in [(50.5, 26.3, 40 * f / 192), (53, 28, 40 * f / 192 + 7)]:
+      ring_flow += (
+          f'<ellipse cx="66" cy="44" rx="{erx}" ry="{ery}" fill="none" stroke="{D}" '
+          f'stroke-opacity=".32" stroke-width=".7" stroke-linecap="round" '
+          f'stroke-dasharray="9 4 3 4" stroke-dashoffset="{off:.2f}"/>'
+      )
+    out_str = group(cf, ''.join(path(arm(41, 55, 70, 4.2, ph), '#eba0ac', 0.9) for ph in (0, 90, 180, 270)))
+    st += f'<g clip-path="url(#grsring)">{ring_flow}{out_str}</g>'
+
+    # Storm body
+    st += f'<path transform="{cf}" d="{bd}" fill="url(#stormg)"/>'
+
+    # Layered spiral arms with differential rotation + dome shading
     arms_svg = ''
     layers = [
         ([0, 180], 44, 20, 200, 5.5, '#983e61', 0.50, -180 * f / 192, 0.5),
@@ -445,10 +486,16 @@ def scene(f, anim=None):
     for phases, r0, r1, sweep, wmax, col, op, theta, mult in layers:
       layer_paths = ''.join(path(arm(r0, r1, sweep, wmax, ph), col, op) for ph in phases)
       arms_svg += group(f'translate(66 44) scale(1 .5) rotate({theta + spin * mult:.2f})', layer_paths)
-    st += '<clipPath id="grs"><ellipse cx="66" cy="44" rx="46" ry="23"/></clipPath>'
-    st += f'<g clip-path="url(#grs)">{arms_svg}</g>'
+    st += f'<g clip-path="url(#grs)">{arms_svg}<rect x="10" y="10" width="112" height="68" fill="url(#grsshade)"/></g>'
+
+    # Lavender in-streamers biting into storm edge + rim highlight + core
+    in_str = group(cf, ''.join(path(arm(57, 39, 70, 4.2, ph), '#d0a6f3') for ph in (45, 135, 225, 315)))
+    st += f'<g clip-path="url(#grsring)">{in_str}</g>'
+    st += f'<path transform="{cf}" d="{bd}" fill="none" stroke="url(#grsrim)" stroke-width="3" clip-path="url(#grs)"/>'
     st += oval(66, 44, 3.5, 1.75, '#f9e2af', 0.85)
-    st_tr = f'translate({1.2 * sin(w):.3f} 0)'
+    st += oval(66, 44, 1.6, 0.8, '#ffdbc0')
+
+    st_tr = f'translate({1.2 * sin(w):.3f} 0) translate(66 44) rotate(33.7) scale(.934 1) rotate(-33.7) translate(-66 -44)'
     if anim is not None:
       st_tr += f' translate(66 44) scale({storm_sc:.4f}) translate(-66 -44)'
     p += group(st_tr, st)
