@@ -317,6 +317,30 @@ def warp_band(pts, w, direction, amp, wl, ph):
   return 'M' + ' '.join(out) + 'Z'
 
 
+def taper_ribbon(pts, wmax, pw=1.35):
+  L, R = [], []
+  m = len(pts) - 1
+  for k, (px, py) in enumerate(pts):
+    p0, p1 = pts[max(0, k - 1)], pts[min(m, k + 1)]
+    tx, ty = p1[0] - p0[0], p1[1] - p0[1]
+    ln = hypot(tx, ty) or 1.0
+    nx, ny = -ty / ln, tx / ln
+    hw = 0.5 * wmax * (sin(pi * k / m) ** pw)
+    L.append((px + nx * hw, py + ny * hw))
+    R.append((px - nx * hw, py - ny * hw))
+  return 'M' + ' '.join(f'{x:.2f},{y:.2f}' for x, y in L + R[::-1]) + 'Z'
+
+
+def zonal_sliver_pts(xc, length, y0, y_curve, w_amp, wl, ph, w, direction, n=22):
+  pts = []
+  for k in range(n + 1):
+    x = xc - 0.5 * length + length * k / n
+    y = y0 + y_curve * (x / 220.0) ** 2 + w_amp * sin(tau * x / wl - direction * w + ph)
+    dy_grs = (10.0 if y0 >= 44 else -10.0) * exp(-((x - 66.0) ** 2 / 4200.0 + (y0 - 44.0) ** 2 / 700.0))
+    pts.append((x, y + dy_grs))
+  return pts
+
+
 def moon(i, x, y, r, a, o, w, f, sc=1):
   if sc <= 0:
     return ''
@@ -614,15 +638,31 @@ moons = [
 ]
 
 
+def collar_pt(cx, cy, rx, ry, g_w, g_e, t):
+  t %= tau
+  kk = 1 + g_w * exp(-((t - pi) / 0.32) ** 2) + g_e * exp(-(min(t, tau - t) / 0.3) ** 2)
+  return cx + rx * kk * cos(t), cy + ry * sin(t) * (1 - 0.25 * (kk - 1))
+
+
 def collar_path(cx, cy, rx, ry, g_w, g_e):
-  pts = []
-  for k in range(180):
-    t = tau * k / 180
-    kk = 1 + g_w * exp(-((t - pi) / 0.32) ** 2) + g_e * exp(-(min(t, tau - t) / 0.3) ** 2)
-    px = cx + rx * kk * cos(t)
-    py = cy + ry * sin(t) * (1 - 0.25 * (kk - 1))
-    pts.append(f'{px:.2f},{py:.2f}')
-  return 'M' + ' '.join(pts) + 'Z'
+  pts = [collar_pt(cx, cy, rx, ry, g_w, g_e, tau * k / 180) for k in range(180)]
+  return 'M' + ' '.join(f'{px:.2f},{py:.2f}' for px, py in pts) + 'Z'
+
+
+def collar_sliver(cx, cy, rx, ry, g_w, g_e, t0, span, wmax, n=28):
+  ts = [(t0 + span * k / n) % tau for k in range(n + 1)]
+  pts = [collar_pt(cx, cy, rx, ry, g_w, g_e, t) for t in ts]
+  L, R = [], []
+  for k, t in enumerate(ts):
+    p0, p1 = pts[max(0, k - 1)], pts[min(n, k + 1)]
+    tx, ty = p1[0] - p0[0], p1[1] - p0[1]
+    ln = hypot(tx, ty) or 1.0
+    nx, ny = -ty / ln, tx / ln
+    mask = 1.0 - 0.82 * exp(-(abs(t - pi) / 0.42) ** 2)
+    hw = 0.5 * wmax * (sin(pi * k / n) ** 1.35) * mask
+    L.append((pts[k][0] + nx * hw, pts[k][1] + ny * hw))
+    R.append((pts[k][0] - nx * hw, pts[k][1] - ny * hw))
+  return 'M' + ' '.join(f'{x:.2f},{y:.2f}' for x, y in L + R[::-1]) + 'Z'
 
 
 def scene(f, anim=None):
@@ -661,19 +701,52 @@ def scene(f, anim=None):
   s += grad('cut', '#B795FC', '#F7C1E6', 'gradientUnits="userSpaceOnUse" x1="-362" y1="44" x2="345" y2="-477"')
   C = 'url(#cut)'
   p = '<clipPath id="ball"><circle r="222"/></clipPath><g clip-path="url(#ball)">' + oval(0, 0, 225, 225)
-  for pts, (dr, amp, wl, ph) in zip(
-      BAND_PTS,
-      [
-          (1, 2.2, 165, 0.3),
-          (-1, 3.2, 185, 1.4),
-          (1, 2.8, 170, 2.6),
-          (-1, 4.0, 200, 0.8),
-          (1, 2.2, 155, 3.1),
-          (-1, 3.8, 195, 2.0),
-          (1, 3.4, 210, 4.2),
-      ],
-  ):
-    p += path(warp_band(pts, w, dr, amp, wl, ph), C)
+  warped_bands = [
+      warp_band(pts, w, dr, amp, wl, ph)
+      for pts, (dr, amp, wl, ph) in zip(
+          BAND_PTS,
+          [
+              (1, 0.9, 165, 0.3),
+              (-1, 1.4, 185, 1.4),
+              (1, 1.2, 170, 2.6),
+              (-1, 1.7, 200, 0.8),
+              (1, 0.9, 155, 3.1),
+              (-1, 1.6, 195, 2.0),
+              (1, 1.4, 210, 4.2),
+          ],
+      )
+  ]
+  for wb in warped_bands:
+    p += path(wb, C)
+
+  # Negative-space #181826 shear slivers gliding inside the lavender bands
+  p += '<clipPath id="bands">' + ''.join(f'<path d="{wb}"/>' for wb in warped_bands) + '</clipPath>'
+  band_slivers = ''
+  for y0, yc, cnt, dr, ln, wm, wa, wl, ph in [
+      (-111, -22, 3, -1, 46, 2.0, 1.2, 175, 0.7),
+      (-71, -18, 4, 1, 38, 1.7, 1.1, 160, 1.9),
+      (-30, -12, 3, -1, 56, 2.6, 1.5, 190, 0.4),
+      (-21, -12, 4, 1, 44, 2.1, 1.3, 165, 2.8),
+      (33, -6, 3, 1, 52, 2.5, 1.4, 185, 1.3),
+      (73, -4, 3, -1, 48, 2.1, 1.2, 195, 3.5),
+  ]:
+    for k in range(cnt):
+      u = (k / cnt + dr * (f / 192.0) / cnt) % 1.0
+      xc = -260.0 + 520.0 * u
+      band_slivers += path(taper_ribbon(zonal_sliver_pts(xc, ln, y0, yc, wa, wl, ph, w, dr), wm), D)
+  p += f'<g clip-path="url(#bands)">{band_slivers}</g>'
+
+  # Tapered lavender wind-slivers gliding inside the dark belts
+  for y0, yc, cnt, dr, ln, wm, wa, wl, ph in [
+      (-94, -20, 3, 1, 34, 1.6, 1.0, 180, 1.1),
+      (-52, -15, 4, -1, 36, 1.8, 1.2, 170, 2.4),
+      (-9, -8, 3, 1, 30, 1.5, 1.0, 165, 0.6),
+      (14, -6, 3, -1, 38, 1.8, 1.2, 180, 3.2),
+  ]:
+    for k in range(cnt):
+      u = (k / cnt + dr * (f / 192.0) / cnt) % 1.0
+      xc = -260.0 + 520.0 * u
+      p += path(taper_ribbon(zonal_sliver_pts(xc, ln, y0, yc, wa, wl, ph, w, dr), wm), C)
 
   for k, (X, Y, R) in enumerate([(-128, -52, 10), (-105, -53, 4), (88, -48, 14), (-51, 58, 11), (-24, 57, 5), (156, 44, 6), (-62, -131, 7)]):
     p += oval(f'{X + 3.5 * sin(w + k * 1.1):.2f}', Y, f'{R * (1 + 0.05 * sin(2 * w + k)):.2f}', f'{R * 0.32:.2f}', C)
@@ -713,7 +786,11 @@ def scene(f, anim=None):
         '</linearGradient>'
     )
 
-    # Interlocking peach out-streamers (clean, no dashed ring lines)
+    # Three razor-tapered dark crescent slivers + interlocking peach out-streamers
+    ring_slivers = ''.join(
+        path(collar_sliver(66, 44, 51.6, 27.1, 0.25, 0.05, tau * (k / 3.0 - (f / 192.0) / 3.0), 0.62, 1.75), D)
+        for k in range(3)
+    )
     out_str = group(
         cf_str,
         ''.join(
@@ -721,7 +798,7 @@ def scene(f, anim=None):
             for ph in (0, 90, 180, 270)
         ),
     )
-    st += f'<g clip-path="url(#grsring)">{out_str}</g>'
+    st += f'<g clip-path="url(#grsring)">{ring_slivers}{out_str}</g>'
 
     # Storm body
     st += f'<path transform="{ef}" d="{bd}" fill="url(#stormg)"/>'
