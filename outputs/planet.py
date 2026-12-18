@@ -307,7 +307,7 @@ BANDS = [
 BAND_PTS = [sample_svg_path(b, 12) for b in BANDS]
 
 
-def _sample_edge_grid(edge_pts):
+def _sample_edge_grid(edge_pts, smooth=1):
   min_pt = min(edge_pts, key=lambda p: p[0])
   max_pt = max(edge_pts, key=lambda p: p[0])
   grid = []
@@ -327,19 +327,16 @@ def _sample_edge_grid(edge_pts):
             t = (gx - x0) / (x1 - x0)
             ys.append(y0 + t * (y1 - y0))
       grid.append(sum(ys) / len(ys) if ys else min_pt[1])
-  for _ in range(4):
+  for _ in range(smooth):
     grid = [grid[0]] + [0.25 * grid[j - 1] + 0.5 * grid[j] + 0.25 * grid[j + 1] for j in range(1, 240)] + [grid[-1]]
   return grid
 
 
-def build_band_profile(pts):
+def edge_pair(pts):
   imax = max(range(len(pts)), key=lambda k: pts[k][0])
-  top_grid = _sample_edge_grid(pts[:imax + 1])
-  bot_grid = _sample_edge_grid(list(reversed(pts[imax:])))
-  return imax, top_grid, bot_grid
-
-
-BAND_PROF = [build_band_profile(pts) for pts in BAND_PTS]
+  top = _sample_edge_grid(pts[:imax + 1])
+  bot = _sample_edge_grid(list(reversed(pts[imax:])))
+  return top, bot
 
 
 def prof_y(grid, x):
@@ -350,102 +347,58 @@ def prof_y(grid, x):
   return grid[i0] * (1.0 - t) + grid[i1] * t
 
 
+def pts_d(pts):
+  return 'M' + ' '.join(f'{x:.2f},{y:.2f}' for x, y in pts) + 'Z'
+
+
+# One slow crest per loop. Adjacent stripes counter-drift; no second harmonic.
 BAND_AMB = [
-    (1, 0.55, 165, 0.3),
-    (-1, 0.75, 185, 1.4),
-    (1, 0.65, 170, 2.6),
-    (-1, 0.90, 200, 0.8),
-    (1, 0.55, 155, 3.1),
-    (-1, 0.85, 195, 2.0),
-    (1, 0.75, 210, 4.2),
+    (1, 1.70, 210, 0.4),
+    (-1, 1.90, 228, 1.5),
+    (1, 1.60, 216, 2.7),
+    (-1, 2.00, 236, 0.9),
+    (1, 1.45, 198, 3.2),
+    (-1, 1.80, 230, 2.1),
+    (1, 1.65, 242, 4.3),
 ]
 
-BAND_LANES = [
-    (1, 0.50, 3, -1, 46, 2.2, 1.5),
-    (2, 0.50, 4, 1, 38, 1.6, 1.1),
-    (3, 0.34, 3, -1, 56, 2.5, 1.6),
-    (3, 0.68, 4, 1, 46, 2.2, 1.4),
-    (5, 0.50, 3, 1, 50, 2.3, 1.5),
-    (6, 0.50, 3, -1, 48, 2.1, 1.4),
-]
-
-BELT_LANES = [
-    (0, 1, 0.52, 3, 1, 32, 1.5, 1.1),
-    (1, 2, 0.50, 3, -1, 36, 1.7, 1.3),
-    (2, 3, 0.48, 4, 1, 38, 1.8, 1.3),
-    (3, 5, 0.70, 3, -1, 40, 1.8, 1.3),
+# Flat cloud spots, same family as the still ovals (ry = 0.32 rx).
+# Count tiles the 8s loop: each spot drifts exactly one spacing and wraps off-limb.
+# upper band, lower band, frac, count, direction, rx, phase
+FLOW = [
+    (1, 2, 0.50, 4, 1, 14.5, 0.13),
+    (3, 5, 0.58, 4, -1, 13.5, 0.51),
 ]
 
 
-def warp_band_coupled(b_idx, w, dr_amb, amp_amb, wl_amb, ph_amb, band_xcs, belt_xcs):
-  imax = BAND_PROF[b_idx][0]
-  bx = band_xcs.get(b_idx, ())
-  blx = belt_xcs.get(b_idx, ())
+def warp_band_pts(b_idx, w, dr, amp, wl, ph):
   out = []
-  for k, (x, y) in enumerate(BAND_PTS[b_idx]):
-    is_top = k <= imax
-    side = -1.0 if is_top else 1.0
-    g_mask = 1.0 - 0.90 * exp(-((x - 66.0) ** 2 / 4800.0 + (y - 44.0) ** 2 / 1100.0))
-    dy = amp_amb * (
-        0.72 * sin(tau * x / wl_amb - dr_amb * w + ph_amb + 0.03 * y)
-        + 0.28 * sin(tau * x / (wl_amb * 0.58) - dr_amb * 2 * w + ph_amb * 1.7)
-    )
-    for xc, ln, push, dr in bx:
-      dx = x - xc
-      dy += side * push * exp(-(dx / (0.62 * ln)) ** 2)
-    for xc, ln, tug, dr, pull_dir in blx:
-      if (pull_dir < 0 and is_top) or (pull_dir > 0 and not is_top):
-        dx = (x - (xc - dr * 8.0)) / (0.55 * ln)
-        dy += pull_dir * tug * (exp(-dx * dx) - 0.35 * exp(-((dx + dr * 1.1) ** 2)))
-    out.append(f'{x:.2f},{y + g_mask * dy:.2f}')
-  return 'M' + ' '.join(out) + 'Z'
+  for x, y in BAND_PTS[b_idx]:
+    g = 1.0 - 0.90 * exp(-((x - 66.0) ** 2 / 4800.0 + (y - 44.0) ** 2 / 1100.0))
+    dy = amp * sin(tau * x / wl - dr * w + ph + 0.02 * y)
+    out.append((x, y + g * dy))
+  return out
 
 
-def taper_ribbon_var(pts, ws, pw=1.35):
-  L, R = [], []
-  m = len(pts) - 1
-  for k, (px, py) in enumerate(pts):
-    p0, p1 = pts[max(0, k - 1)], pts[min(m, k + 1)]
-    tx, ty = p1[0] - p0[0], p1[1] - p0[1]
-    ln = hypot(tx, ty) or 1.0
-    nx, ny = -ty / ln, tx / ln
-    hw = 0.5 * ws[k] * (max(0.0, sin(pi * k / m)) ** pw)
-    L.append((px + nx * hw, py + ny * hw))
-    R.append((px - nx * hw, py - ny * hw))
-  return 'M' + ' '.join(f'{x:.2f},{y:.2f}' for x, y in L + R[::-1]) + 'Z'
+def flow_x(k, cnt, dr, f, phase):
+  return -260.0 + 520.0 * ((k / cnt + phase + dr * (f / 192.0) / cnt) % 1.0)
 
 
-def band_sliver_path(b_idx, frac, xc, ln, wmax, dr, n=26):
-  _, top_g, bot_g = BAND_PROF[b_idx]
-  pts, ws = [], []
-  for k in range(n + 1):
-    s = k / n
-    x = xc - 0.5 * ln + ln * s
-    yt, yb = prof_y(top_g, x), prof_y(bot_g, x)
-    hb = max(2.0, yb - yt)
-    s_tail = s if dr < 0 else 1.0 - s
-    curl = 0.9 * sin(pi * s_tail ** 2) * (1.0 - s_tail) * min(1.0, hb / 14.0)
-    pts.append((x, yt + frac * hb + curl))
-    ws.append(min(wmax, 0.24 * hb))
-  return taper_ribbon_var(pts, ws)
-
-
-def belt_sliver_path(b_top, b_bot, frac, xc, ln, wmax, dr, n=26):
-  top_g = BAND_PROF[b_top][2]
-  bot_g = BAND_PROF[b_bot][1]
-  pts, ws = [], []
-  for k in range(n + 1):
-    s = k / n
-    x = xc - 0.5 * ln + ln * s
-    yt, yb = prof_y(top_g, x), prof_y(bot_g, x)
-    hb = max(4.0, yb - yt)
-    y = yt + frac * hb
-    dy_grs = (11.0 if y >= 44.0 else -11.0) * exp(-((x - 66.0) ** 2 / 4600.0 + (y - 44.0) ** 2 / 800.0))
-    s_tail = s if dr < 0 else 1.0 - s
-    curl = 0.8 * sin(pi * s_tail ** 2) * (1.0 - s_tail) * min(1.0, hb / 18.0)
-    pts.append((x, y + dy_grs + curl))
-    ws.append(min(wmax, 0.16 * hb))
-  return taper_ribbon_var(pts, ws)
+def flow_spot(top, bot, xc, rx0, frac):
+  rx = rx0 * (0.78 + 0.22 * sin(xc * 0.019 + frac * 4.0))
+  heights = []
+  for t in (-0.85, 0.0, 0.85):
+    x = xc + rx * t
+    heights.append(prof_y(bot, x) - prof_y(top, x))
+  hb = min(heights)
+  if hb < 12.0:
+    return None
+  ry = min(0.32 * rx, 0.20 * hb)
+  if ry < 2.4:
+    return None
+  yfrac = min(0.68, max(0.32, frac + 0.045 * sin(xc * 0.011 + 1.3)))
+  y = prof_y(top, xc) + yfrac * (prof_y(bot, xc) - prof_y(top, xc))
+  return xc, y, rx, ry
 
 
 def moon(i, x, y, r, a, o, w, f, sc=1):
@@ -808,38 +761,19 @@ def scene(f, anim=None):
   s += grad('cut', '#B795FC', '#F7C1E6', 'gradientUnits="userSpaceOnUse" x1="-362" y1="44" x2="345" y2="-477"')
   C = 'url(#cut)'
   p = '<clipPath id="ball"><circle r="222"/></clipPath><g clip-path="url(#ball)">' + oval(0, 0, 225, 225)
-  band_xcs = {}
-  band_sliver_items = []
-  for b_idx, frac, cnt, dr, ln, wmax, push in BAND_LANES:
+  warped_pts = [warp_band_pts(i, w, dr, amp, wl, ph) for i, (dr, amp, wl, ph) in enumerate(BAND_AMB)]
+  grids = [edge_pair(pts) for pts in warped_pts]
+  for pts in warped_pts:
+    p += path(pts_d(pts), C)
+
+  # Lavender cloud spots, same flat ovals as the still clouds, drifting on the live belt edges.
+  for a, b, frac, cnt, dr, rx0, phase in FLOW:
+    top, bot = grids[a][1], grids[b][0]
     for k in range(cnt):
-      xc = -260.0 + 520.0 * ((k / cnt + dr * (f / 192.0) / cnt) % 1.0)
-      band_xcs.setdefault(b_idx, []).append((xc, ln, push, dr))
-      band_sliver_items.append((b_idx, frac, xc, ln, wmax, dr))
-
-  belt_xcs = {}
-  belt_sliver_items = []
-  for b_top, b_bot, frac, cnt, dr, ln, wmax, tug in BELT_LANES:
-    for k in range(cnt):
-      xc = -260.0 + 520.0 * ((k / cnt + dr * (f / 192.0) / cnt) % 1.0)
-      belt_xcs.setdefault(b_top, []).append((xc, ln, tug, dr, 1.0))
-      belt_xcs.setdefault(b_bot, []).append((xc, ln, tug, dr, -1.0))
-      belt_sliver_items.append((b_top, b_bot, frac, xc, ln, wmax, dr))
-
-  warped_bands = [
-      warp_band_coupled(b_idx, w, dr, amp, wl, ph, band_xcs, belt_xcs)
-      for b_idx, (dr, amp, wl, ph) in enumerate(BAND_AMB)
-  ]
-  for wb in warped_bands:
-    p += path(wb, C)
-
-  # Negative-space #181826 shear slivers conforming to & swelling inside their lavender bands
-  p += '<clipPath id="bands">' + ''.join(f'<path d="{wb}"/>' for wb in warped_bands) + '</clipPath>'
-  band_slivers = ''.join(path(band_sliver_path(*it), D) for it in band_sliver_items)
-  p += f'<g clip-path="url(#bands)">{band_slivers}</g>'
-
-  # Tapered lavender wind-slivers conforming to their dark belts & tugging adjacent edges
-  for it in belt_sliver_items:
-    p += path(belt_sliver_path(*it), C)
+      spot = flow_spot(top, bot, flow_x(k, cnt, dr, f, phase), rx0, frac)
+      if spot:
+        x, y, rx, ry = spot
+        p += oval(f'{x:.2f}', f'{y:.2f}', f'{rx:.2f}', f'{ry:.2f}', C)
 
   for k, (X, Y, R) in enumerate([(-128, -52, 10), (-105, -53, 4), (88, -48, 14), (-51, 58, 11), (-24, 57, 5), (156, 44, 6), (-62, -131, 7)]):
     p += oval(f'{X + 3.5 * sin(w + k * 1.1):.2f}', Y, f'{R * (1 + 0.05 * sin(2 * w + k)):.2f}', f'{R * 0.32:.2f}', C)
