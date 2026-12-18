@@ -391,17 +391,78 @@ def moon(i, x, y, r, a, o, w, f, sc=1):
   if plume:
     s = plume + s
 
-  lid = min(1, max(0, (abs(f - [38, 100, 162, 108][i % 4]) - 1) / 3)) if i in [2, 3, 8, 10] else 1
-  if lid:
+  if i in (2, 3, 8, 10):
+    bc = {2: 38, 3: 100, 8: 162, 10: 108}[i]
+    df = f - bc
+    if -4 < df < 0:
+      blink = 0.5 * (1 - cos(pi * (df + 4) / 4))
+    elif 0 <= df <= 1:
+      blink = 1.0
+    elif 1 < df < 7:
+      blink = 0.5 * (1 + cos(pi * (df - 1) / 6))
+    else:
+      blink = 0.0
+    iris_col, iris_op, rx_base, ry_base, tilt_deg, asym_r, asym_y = {
+        3: ('#fab387', 0.45, 5.7, 6.1, -2.0, 0.20, 0.25),
+        2: ('#89dceb', 0.52, 5.8, 6.2, 2.5, -0.15, 0.20),
+        8: ('#b4befe', 0.48, 5.6, 6.0, -1.5, 0.25, -0.15),
+        10: ('#f2d5cf', 0.42, 5.5, 5.9, 1.8, -0.20, 0.15),
+    }[i]
+    gx = (1.35 if x < 960 else -1.35) + 0.55 * sin(w + i * 1.7)
+    gy = 0.75 + 0.30 * cos(2 * w + i)
+    la = radians(-(a + tilt_deg))
+    cx1 = 0.85 * cos(la) + 0.85 * sin(la)
+    cy1 = 0.85 * sin(la) - 0.85 * cos(la)
+    c_r = 0.95 if i == 2 else 0.88
     halos = ''
     eyes = ''
+    for k, sign in enumerate((-1, 1)):
+      X = sign * 6.05
+      Y = -0.8 + (asym_y if sign > 0 else -asym_y)
+      erx = rx_base + (asym_r if sign > 0 else -asym_r)
+      ery = ry_base + (asym_r * 0.8 if sign > 0 else -asym_r * 0.8)
+      halos += oval(f'{X:.2f}', f'{Y:.2f}', f'{erx + 1.35:.2f}', f'{ery + 1.35:.2f}', D)
+      if blink >= 0.88:
+        eyes += strokes(
+            f'M{X - erx * 0.65:.2f} {Y + 1.2:.2f} Q{X:.2f} {Y + 2.3:.2f} {X + erx * 0.65:.2f} {Y + 1.2:.2f}',
+            '#cba6f7',
+            0.60,
+            0.42,
+        )
+      else:
+        cid = f'e{i}_{k}'
+        eyes += f'<clipPath id="{cid}"><ellipse cx="{X:.2f}" cy="{Y:.2f}" rx="{erx:.2f}" ry="{ery:.2f}"/></clipPath>'
+        inner = group(
+            f'translate({X:.2f} {Y:.2f}) rotate({-(a + tilt_deg)}) translate({-X:.2f} {-Y:.2f})',
+            oval(f'{X:.2f}', f'{Y:.2f}', f'{erx + 0.2:.2f}', f'{ery + 0.2:.2f}', 'url(#eye_gal)'),
+        )
+        inner += oval(f'{X:.2f}', f'{Y - ery * 0.82:.2f}', f'{erx * 1.15:.2f}', f'{ery * 0.42:.2f}', D, 0.14)
+        px, py, pr = X - sign * 0.45 + gx, Y + gy, 2.45
+        inner += oval(f'{px - 0.12:.2f}', f'{py + 0.12:.2f}', f'{pr + 0.55:.2f}', f'{pr + 0.55:.2f}', iris_col, iris_op)
+        inner += oval(f'{px:.2f}', f'{py:.2f}', f'{pr:.2f}', f'{pr * 1.04:.2f}', D)
+        inner += oval(f'{px + cx1:.2f}', f'{py + cy1:.2f}', f'{c_r:.2f}', f'{c_r:.2f}', '#ffffff', 0.94)
+        inner += oval(f'{px - cx1 * 0.65:.2f}', f'{py - cy1 * 0.65:.2f}', '0.36', '0.36', '#f5e0dc', 0.55)
+        if blink > 0.005:
+          lid_y = (Y - ery - 1.5) + blink * (2 * ery + 2.2)
+          inner += path(
+              f'M{X - erx - 2:.2f} {Y - ery - 4:.2f} H{X + erx + 2:.2f} V{lid_y:.2f} '
+              f'Q{X:.2f} {lid_y + 1.3 * (1 - 0.5 * blink):.2f} {X - erx - 2:.2f} {lid_y:.2f} Z',
+              D,
+          )
+          if blink > 0.3:
+            bot_y = (Y + ery + 1.5) - blink * (0.35 * ery + 1.2)
+            inner += path(
+                f'M{X - erx - 2:.2f} {Y + ery + 4:.2f} H{X + erx + 2:.2f} V{bot_y:.2f} '
+                f'Q{X:.2f} {bot_y - 0.9:.2f} {X - erx - 2:.2f} {bot_y:.2f} Z',
+                D,
+            )
+        eyes += f'<g clip-path="url(#{cid})">{inner}</g>'
+    s += group(f'rotate({tilt_deg} 0 -0.8)', halos + eyes)
+  else:
     for sign in [-1, 1]:
       X = sign * 6.45
-      Y = -1 + 7 * (1 - lid)
-      if i in [2, 3, 8, 10]:
-        halos += oval(X, Y, 7.7, 7.55 * lid + 1.4)
-      eyes += oval(X, Y, 6.3, 7.55 * lid, 'url(#eye)') + oval(X - sign * 1.7 + (1 if x < 960 else -1) * 1.25, Y + 1.25 * lid, 2.75, 2.95 * lid)
-    s += halos + eyes
+      Y = -1
+      s += oval(X, Y, 6.3, 7.55, 'url(#eye)') + oval(X - sign * 1.7 + (1 if x < 960 else -1) * 1.25, Y + 1.25, 2.75, 2.95)
   sc_s = r / 24 if sc == 1 else f'{r / 24 * sc:.4f}'
   return group(f'translate({x} {y}) rotate({a}) scale({sc_s})', s)
 
@@ -440,6 +501,14 @@ def scene(f, anim=None):
   s = '<svg xmlns="http://www.w3.org/2000/svg" width="3840" height="2160" viewBox="0 0 1920 1080">'
   s += grad('sky', '#B795FC', '#F7C1E6', 'gradientUnits="userSpaceOnUse" x1="650" y1="850" x2="1270" y2="230"')
   s += grad('eye', '#cba6f7', '#f5c2e7')
+  s += (
+      '<radialGradient id="eye_gal" cx=".66" cy=".30" r=".78">'
+      '<stop offset="0" stop-color="#f8e5f1"/>'
+      '<stop offset=".45" stop-color="#e6c1f2"/>'
+      '<stop offset=".82" stop-color="#c29cf0"/>'
+      '<stop offset="1" stop-color="#a17ee0"/>'
+      '</radialGradient>'
+  )
   s += (
       f'<radialGradient id="shade" cx=".68" cy=".32" r=".78">'
       f'<stop offset=".42" stop-color="{D}" stop-opacity="0"/>'
