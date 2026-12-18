@@ -233,43 +233,67 @@ def moon(i, x, y, r, a, o, w, f, sc=1):
         (24, 52, 1.0, '#fab387'),
     ]:
       b += spot(la, lo, rr, rot, hc)
-    # Limb vent glow (clipped inside Io's contour) + subtle translucent plume behind Io's limb
-    b2 = 2 * w
-    vg = 1 + 0.08 * sin(b2)
+    # Limb vent glow (clipped inside Io's contour) + 3-cycle eruptive plume behind Io's limb
+    b3 = 3 * w
+    cx = 0.45 * sin(2 * w)
+    vg = 0.82 + 0.28 * sin(b3 + 0.4)
     b += group(
         'rotate(-38) translate(0 -23)',
-        oval(0, 0.4, f'{2.0 * vg:.2f}', 0.85, '#fab387', 0.85) + oval(0, 0.3, f'{1.0 * vg:.2f}', 0.45, '#f9e2af', 0.95),
+        oval(0, 0.45, f'{2.3 * vg:.2f}', f'{0.95 * vg:.2f}', '#fab387', 0.90)
+        + oval(0, 0.35, f'{1.15 * vg:.2f}', f'{0.5 * vg:.2f}', '#ffdbc0', 0.98),
     )
     pg = (
-        '<radialGradient id="plume_haze" gradientUnits="userSpaceOnUse" cx="0" cy="-2.2" r="5.6">'
-        '<stop offset="0" stop-color="#f9e2af" stop-opacity=".75"/>'
-        '<stop offset=".45" stop-color="#fab387" stop-opacity=".48"/>'
-        '<stop offset=".82" stop-color="#eba0ac" stop-opacity=".22"/>'
+        '<radialGradient id="plume_back" gradientUnits="userSpaceOnUse" cx="0" cy="-2.8" r="6.8">'
+        '<stop offset="0" stop-color="#983e61" stop-opacity=".42"/>'
+        '<stop offset=".65" stop-color="#983e61" stop-opacity=".30"/>'
+        '<stop offset="1" stop-color="#983e61" stop-opacity="0"/>'
+        '</radialGradient>'
+        '<radialGradient id="plume_haze" gradientUnits="userSpaceOnUse" cx="0" cy="-2.6" r="6.6">'
+        '<stop offset="0" stop-color="#f9e2af" stop-opacity=".82"/>'
+        '<stop offset=".45" stop-color="#fab387" stop-opacity=".54"/>'
+        '<stop offset=".82" stop-color="#eba0ac" stop-opacity=".26"/>'
         '<stop offset="1" stop-color="#eba0ac" stop-opacity="0"/>'
         '</radialGradient>'
-        '<linearGradient id="plume_jet" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="-6.4">'
-        '<stop offset="0" stop-color="#f9e2af" stop-opacity=".92"/>'
-        '<stop offset=".55" stop-color="#fab387" stop-opacity=".62"/>'
+        '<linearGradient id="plume_jet" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="-7.6">'
+        '<stop offset="0" stop-color="#ffdbc0" stop-opacity=".96"/>'
+        '<stop offset=".55" stop-color="#fab387" stop-opacity=".70"/>'
         '<stop offset="1" stop-color="#eba0ac" stop-opacity="0"/>'
         '</linearGradient>'
     )
-    sx, sy = 1.0 + 0.03 * sin(b2), 0.94 + 0.06 * sin(b2)
+    sx, sy = 0.90 + 0.14 * sin(b3 - 0.6), 0.80 + 0.22 * sin(b3)
     umbrella = (
-        path('M-4.9 1.2 C-4.8 -4.4 -2.6 -6.2 0 -6.2 C2.6 -6.2 4.8 -4.4 4.9 1.2 Z', '#983e61', 0.22)
-        + path('M-5.2 1.2 C-5.1 -4.8 -2.8 -6.6 0 -6.6 C2.8 -6.6 5.1 -4.8 5.2 1.2 Z', 'url(#plume_haze)')
-        + path('M-1.2 1.2 Q-0.6 -2.6 -2.6 -5.0 Q0 -6.1 2.6 -5.0 Q0.6 -2.6 1.2 1.2 Z', 'url(#plume_jet)')
-        + path('M-3.7 -2.9 Q0 -6.7 3.7 -2.9 Q0 -5.2 -3.7 -2.9 Z', '#ffdbc0', 0.58)
+        path('M-5.8 1.4 C-5.7 -5.2 -3.1 -7.4 0 -7.4 C3.1 -7.4 5.7 -5.2 5.8 1.4 Z', 'url(#plume_back)')
+        + path('M-6.0 1.4 C-5.9 -5.5 -3.3 -7.7 0 -7.7 C3.3 -7.7 5.9 -5.5 6.0 1.4 Z', 'url(#plume_haze)')
+        + path(
+            f'M-1.4 1.4 Q{-0.6 + 0.4 * cx:.2f} -3.0 {-3.0 + cx:.2f} -6.0 '
+            f'Q{cx:.2f} -7.3 {3.0 + cx:.2f} -6.0 Q{0.6 + 0.4 * cx:.2f} -3.0 1.4 1.4 Z',
+            'url(#plume_jet)',
+        )
     )
-    pg += group(f'scale({sx:.3f} {sy:.3f})', umbrella)
-    for k in range(7):
-      tp = (2 * f / 192 + k / 7) % 1
-      uu = 0.55 + 0.45 * ((k * 3) % 7) / 6
+    waves = ''
+    for k in range(3):
+      tp = (3 * f / 192 + k / 3) % 1
+      wy = -0.6 - 6.8 * tp ** 0.82
+      wx = cx * tp
+      rw = 1.0 + 3.6 * tp ** 1.15
+      rh = 0.65 + 1.05 * tp
+      wop = 0.88 * sin(pi * tp) ** 0.85
+      waves += path(
+          f'M{wx - rw:.2f} {wy + rh * 0.4:.2f} Q{wx:.2f} {wy - rh * 1.15:.2f} {wx + rw:.2f} {wy + rh * 0.4:.2f} '
+          f'Q{wx:.2f} {wy - rh * 0.25:.2f} {wx - rw:.2f} {wy + rh * 0.4:.2f} Z',
+          '#ffdbc0',
+          wop,
+      )
+    pg += group(f'scale({sx:.3f} {sy:.3f})', umbrella) + waves
+    for k in range(8):
+      tp = (3 * f / 192 + k / 8) % 1
+      uu = 0.60 + 0.40 * ((k * 3) % 8) / 7
       sig = 1 if k % 2 == 0 else -1
-      px = sig * 5.4 * uu * tp
-      py = -25.0 * uu * tp * (1 - tp)
-      pr = 0.52 * (1 - 0.45 * tp)
-      pop = 0.90 * sin(pi * tp)
-      scol = ('#f9e2af', '#fab387', '#ffdbc0')[k % 3]
+      px = sig * (1.0 + 6.4 * uu * tp)
+      py = -34.0 * uu * tp * (1 - tp)
+      pr = 0.82 * (1 - 0.50 * tp)
+      pop = 0.95 * sin(pi * tp) ** 0.7
+      scol = ('#ffdbc0', '#fab387', '#f9e2af', '#f38ba8')[k % 4]
       pg += f'<circle cx="{px:.2f}" cy="{py:.2f}" r="{pr:.2f}" fill="{scol}" fill-opacity="{pop:.2f}"/>'
     plume = group('rotate(-38) translate(0 -22.2)', pg)
 
