@@ -233,20 +233,42 @@ def moon(i, x, y, r, a, o, w, f, sc=1):
         (24, 52, 1.0, '#fab387'),
     ]:
       b += spot(la, lo, rr, rot, hc)
-    # Plume outside clip, pointing up-left
-    canopy_sy = 0.9 + 0.1 * sin(2 * w)
-    pg = path('M-.9 0 L0 -9.2 L.9 0Z', D)
-    pg += group(f'scale(1 {canopy_sy:.3f})', strokes('M-7 0 Q-7 -9.5 0 -10 Q7 -9.5 7 0', D, 0.95, 0.85))
-    for k in range(7):
-      tp = (2 * f / 192 + k / 7) % 1
-      uu = 0.45 + 0.55 * ((k * 3) % 7) / 6
-      sig = 1 if k % 2 == 0 else -1
-      px = sig * 7.5 * uu * tp
-      py = -36 * uu * tp * (1 - tp)
-      pr = 0.72 * (1 - 0.5 * tp)
-      pop = 1 - tp
-      pg += f'<circle cx="{px:.2f}" cy="{py:.2f}" r="{pr:.2f}" fill="{D}" fill-opacity="{pop:.2f}"/>'
-    plume = group('rotate(-35) translate(0 -23)', pg)
+    # Plume outside clip, pointing up-left (filled billowing silhouette)
+    PA = -55
+    b2 = 2 * w
+    cx = 0.3 * sin(b2)
+    column = path(
+        f'M-3.0 0.6 Q-1.2 0 -1.1 -3.5 Q{-1 + cx:.2f} -6.5 {-1.6 + cx:.2f} -8.2 '
+        f'L{1.6 + cx:.2f} -8.2 Q{1 + cx:.2f} -6.5 1.1 -3.5 Q1.2 0 3.0 0.6Z',
+        D,
+    )
+    rising = ''
+    for k in range(3):
+      tp = (2 * f / 192 + k / 3) % 1
+      rising += f'<circle cx="{cx * tp:.2f}" cy="{-1 - 7 * tp:.2f}" r="{0.9 + 0.9 * tp:.2f}" fill="{D}"/>'
+    canopy = f'<circle cx="0" cy="-10.2" r="{2.6 * (1 + 0.06 * sin(b2)):.2f}" fill="{D}"/>'
+    for k, phi in enumerate((-160, -137, -113, -90, -67, -43, -20)):
+      pr = (1.9 + 0.7 * sin(radians(phi + 180)) ** 2) * (1 + 0.08 * sin(b2 + k))
+      canopy += (
+          f'<circle cx="{5.8 * cos(radians(phi)):.2f}" cy="{-8.2 + 4.2 * sin(radians(phi)):.2f}" '
+          f'r="{pr:.2f}" fill="{D}"/>'
+      )
+    body = column + rising + canopy
+    la = radians(-(a + PA))
+    lx, ly = 0.48 * cos(la) + 0.48 * sin(la), 0.48 * sin(la) - 0.48 * cos(la)
+    pg = group(f'translate({lx:.3f} {ly:.3f})', body.replace(f'fill="{D}"', 'fill="#f9e2af"'))
+    pg += body
+    for side in (-1, 1):
+      for k in range(6):
+        tp = (2 * f / 192 + k / 6 + (0.08 if side > 0 else 0)) % 1
+        ex = side * (6.4 + 2.2 * tp ** 0.7)
+        ey = -7.6 + 8.1 * tp ** 2
+        er = 0.8 * (1 - tp)
+        if er > 0.05:
+          pg += f'<circle cx="{ex:.2f}" cy="{ey:.2f}" r="{er:.2f}" fill="{D}"/>'
+    vg = 1 + 0.1 * sin(b2)
+    pg += oval(0, 0.6, f'{1.6 * vg:.2f}', 0.6, '#fab387') + oval(0, 0.5, f'{0.7 * vg:.2f}', 0.3, '#f9e2af')
+    plume = group(f'rotate({PA}) translate(0 -23)', pg)
 
   elif i == 2:  # Europa, double ridges, cycloid, chaos, Pwyll
     for p0, p1 in [((-60, -80), (55, 75)), ((35, -95), (-25, 95)), ((70, 15), (-55, -35)), ((-5, -90), (40, 60))]:
