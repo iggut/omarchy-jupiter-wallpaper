@@ -187,6 +187,40 @@ def blob(R, harm, n=144):
   return 'M' + ' '.join(pts) + 'Z'
 
 
+def fluid_arm(r0, r1, sweep, wmax, phase, w, r_amp=0.0, r_freq=2.0, r_spd=1, w_amp=0.0, w_freq=2.0, w_spd=1, ph_w=0.0, n=72, pw=0.6):
+  L, R = [], []
+  for k in range(n + 1):
+    t = k / n
+    rb = r0 * (r1 / r0) ** t
+    r = rb + r_amp * sin(tau * r_freq * t - r_spd * w + ph_w) * sin(pi * t)
+    wm = 1.0 + w_amp * sin(tau * w_freq * t - w_spd * w + ph_w)
+    wd = max(0.15, wmax * wm * sin(pi * t) ** pw * (1 - 0.35 * t))
+    a = radians(phase + sweep * t)
+    nx, ny = cos(a), sin(a)
+    L.append((r * nx + nx * wd / 2, r * ny + ny * wd / 2))
+    R.append((r * nx - nx * wd / 2, r * ny - ny * wd / 2))
+  return 'M' + ' '.join(f'{x:.2f},{y:.2f}' for x, y in L + R[::-1]) + 'Z'
+
+
+def fluid_blob(R, harm, w, extra_ang=0.0, n=144):
+  ea = radians(extra_ang)
+  pts = []
+  for j in range(n):
+    t = tau * j / n
+    r = R + sum(a * sin(k * (t + ea) + ph + spd * w) for a, k, ph, spd in harm)
+    pts.append(f'{r * cos(t):.2f},{r * sin(t):.2f}')
+  return 'M' + ' '.join(pts) + 'Z'
+
+
+def zonal_stream(y0, y_curve, x0, x1, amp, wl, ph, w, direction, n=72):
+  pts = []
+  for k in range(n + 1):
+    x = x0 + (x1 - x0) * k / n
+    y = y0 + y_curve * (x / 220.0) ** 2 + amp * sin(tau * x / wl - direction * w + ph)
+    pts.append(f'{x:.2f},{y:.2f}')
+  return 'M' + ' L'.join(pts)
+
+
 def moon(i, x, y, r, a, o, w, f, sc=1):
   if sc <= 0:
     return ''
@@ -531,7 +565,7 @@ def scene(f, anim=None):
   s += grad('cut', '#B795FC', '#F7C1E6', 'gradientUnits="userSpaceOnUse" x1="-362" y1="44" x2="345" y2="-477"')
   C = 'url(#cut)'
   p = '<clipPath id="ball"><circle r="222"/></clipPath><g clip-path="url(#ball)">' + oval(0, 0, 225, 225)
-  for band in [
+  BANDS = [
       'M-175 -167 Q-60 -140 16 -151 T174 -167 Q62 -137 16 -143 Q-60 -135 -175 -167',
       'M-210 -134 C-141 -116 -94 -126 -26 -116 S117 -115 213 -138 L212 -124 C132 -101 77 -112 54 -103 Q42 -99 62 -99 C-17 -92 -81 -116 -120 -109 Q-158 -106 -210 -120Z',
       'M-235 -91 C-162 -75 -157 -86 -87 -76 Q-49 -71 -30 -76 C-3 -82 16 -68 45 -70 S117 -66 235 -89 L235 -81 C114 -60 63 -62 37 -62 S-8 -76 -30 -70 C-81 -56 -124 -83 -165 -76 Q-193 -74 -235 -83Z',
@@ -539,17 +573,61 @@ def scene(f, anim=None):
       'M-216 0 Q-151 -4 -129 -8 T-53 -2 C-125 -10 -112 6 -216 0',
       'M-236 27 C-191 33 -165 22 -119 29 S-49 26 -29 31 C3 39 11 19 42 16 S99 30 143 24 Q191 16 235 24 V38 C156 23 131 53 64 40 S-5 55 -45 43 S-113 44 -154 39 T-236 40Z',
       'M-229 76 C-169 88 -132 60 -88 74 S-19 67 10 65 C55 64 92 69 122 59 Q168 48 230 62 V69 Q157 58 124 69 C71 83 47 71 14 77 S-59 92 -92 82 S-156 96 -229 84Z',
-  ]:
+  ]
+  for band in BANDS:
     p += path(band, C)
-  for X, Y, R in [(-128, -52, 10), (-105, -53, 4), (88, -48, 14), (-51, 58, 11), (-24, 57, 5), (156, 44, 6), (-62, -131, 7)]:
-    p += oval(X, Y, R, R * 0.32, C)
 
-  # Wake festoons (west of GRS, in dark belt)
+  # Band-clipped alternating zonal cloud currents
+  p += '<clipPath id="bands">' + ''.join(f'<path d="{band}"/>' for band in BANDS) + '</clipPath>'
+  band_streams = ''
+  for y0, yc, x0, x1, amp, wl, ph, dr, sw, col, op, dash, plen, poff in [
+      (-148, -22, -180, 180, 2.2, 130, 0.3, 1, 2.4, '#ffebfa', 0.28, '46 18 16 10', 90, 0),
+      (-114, -22, -215, 215, 2.6, 145, 1.1, -1, 3.0, '#8c62d9', 0.24, '58 20 18 14', 110, 25),
+      (-106, -22, -215, 215, 2.3, 135, 2.4, 1, 2.6, '#ffebfa', 0.30, '46 18 16 10', 90, 42),
+      (-73, -18, -236, 236, 2.5, 150, 0.7, -1, 2.8, '#ffebfa', 0.28, '58 20 18 14', 110, 15),
+      (-67, -18, -236, 236, 2.2, 125, 3.1, 1, 2.5, '#8c62d9', 0.22, '46 18 16 10', 90, 60),
+      (-31, -12, -236, 236, 3.6, 160, 1.8, -1, 3.8, '#8c62d9', 0.26, '58 20 18 14', 110, 35),
+      (-22, -12, -236, 236, 3.2, 140, 0.2, 1, 3.4, '#ffebfa', 0.32, '46 18 16 10', 90, 12),
+      (32, -6, -236, 236, 3.4, 155, 2.0, 1, 3.6, '#ffebfa', 0.30, '58 20 18 14', 110, 50),
+      (40, -6, -236, 236, 3.0, 135, 4.1, -1, 3.0, '#8c62d9', 0.24, '46 18 16 10', 90, 18),
+      (74, -4, -232, 232, 3.0, 150, 1.4, 1, 3.0, '#ffebfa', 0.28, '58 20 18 14', 110, 72),
+  ]:
+    off = -dr * plen * f / 192 + poff
+    band_streams += strokes(
+        zonal_stream(y0, yc, x0, x1, amp, wl, ph, w, dr),
+        col,
+        sw,
+        op,
+        f'stroke-dasharray="{dash}" stroke-dashoffset="{off:.2f}"',
+    )
+  p += f'<g clip-path="url(#bands)">{band_streams}</g>'
+
+  # Subtle dark-belt shear wisps
+  for y0, yc, x0, x1, amp, wl, ph, dr, sw, col, op, poff in [
+      (-95, -20, -225, 225, 2.4, 165, 0.9, -1, 1.5, '#b4befe', 0.10, 10),
+      (-52, -15, -235, 235, 2.8, 170, 2.2, 1, 1.6, '#cba6f7', 0.12, 45),
+      (-10, -8, -230, 230, 2.4, 155, 3.5, -1, 1.4, '#b4befe', 0.10, 70),
+      (14, -6, -235, 235, 2.8, 160, 0.5, 1, 1.6, '#cba6f7', 0.12, 28),
+      (60, -5, -232, 232, 2.6, 150, 1.9, -1, 1.5, '#b4befe', 0.11, 92),
+  ]:
+    off = -dr * 110 * f / 192 + poff
+    p += strokes(
+        zonal_stream(y0, yc, x0, x1, amp, wl, ph, w, dr),
+        col,
+        sw,
+        op,
+        f'stroke-dasharray="52 24 14 20" stroke-dashoffset="{off:.2f}"',
+    )
+
+  for k, (X, Y, R) in enumerate([(-128, -52, 10), (-105, -53, 4), (88, -48, 14), (-51, 58, 11), (-24, 57, 5), (156, 44, 6), (-62, -131, 7)]):
+    p += oval(f'{X + 3.5 * sin(w + k * 1.1):.2f}', Y, f'{R * (1 + 0.05 * sin(2 * w + k)):.2f}', f'{R * 0.32:.2f}', C)
+
+  # Wake festoons (west of GRS, rippling in dark belt)
   for k, (fx, fy, sc, ph) in enumerate([(-20, 50, 0.95, 15), (-37, 51, 1.05, 15), (-69, 49, 0.95, 35)]):
-    fd = path(arm(8.5, 2.0, 250, 2.4, ph, 48, 0.65), C)
+    fd = path(fluid_arm(8.5, 2.0, 250, 2.4, ph, w, r_amp=0.6, r_freq=1.5, r_spd=1, w_amp=0.25, w_freq=2.0, w_spd=2, ph_w=k * 2.1, n=48, pw=0.65), C)
     p += group(f'translate({fx + 2 * sin(w + k):.2f} {fy}) scale({sc} {sc * 0.52:.3f}) rotate({15 * sin(w + k):.2f})', fd)
 
-  # Great Red Spot vortex
+  # Great Red Spot vortex (slow-moving hypnotic liquid swirl)
   storm_sc = 1 if anim is None else anim['storm']
   if storm_sc > 0:
     spin = 0 if anim is None else anim['spin']
@@ -559,11 +637,12 @@ def scene(f, anim=None):
     for k, (ex, ey, erx, ery) in enumerate([(11, 42.5, 3.2, 1.4), (4, 44.8, 2.5, 1.1), (-1.5, 43.4, 1.9, 0.9)]):
       st += group(f'translate({ex + 1.5 * sin(w + k):.2f} {ey}) rotate({20 * sin(w + k):.2f})', oval(0, 0, erx, ery, D))
 
-    th_o = -180 * f / 192 + spin * 0.5
-    cf = f'translate(66 44) scale(1 .5) rotate({th_o:.2f})'
-    bd = blob(46, [(1.3, 6, 0.4), (0.9, 10, 1.7), (0.5, 14, 2.9)])
+    ef = 'translate(66 44) scale(1 .5)'
+    bd = fluid_blob(46, [(1.35, 4, 0.4, 1), (0.95, 6, 1.7, 2), (0.55, 10, 2.9, -1)], w, extra_ang=spin * 0.5)
+    th_str = -90 * f / 192 + spin * 0.5
+    cf_str = f'translate(66 44) scale(1 .5) rotate({th_str:.2f})'
     st += f'<clipPath id="grsring"><path d="{ring_d}"/></clipPath>'
-    st += f'<clipPath id="grs"><path transform="{cf}" d="{bd}"/></clipPath>'
+    st += f'<clipPath id="grs"><path transform="{ef}" d="{bd}"/></clipPath>'
     st += (
         '<radialGradient id="grsshade" gradientUnits="userSpaceOnUse" cx="86" cy="30" r="64">'
         '<stop offset=".35" stop-color="#983e61" stop-opacity="0"/>'
@@ -578,42 +657,69 @@ def scene(f, anim=None):
         '</linearGradient>'
     )
 
-    # Ring flow lines + peach out-streamers (clipped to grsring)
+    # Organic collar streamlines + fluid peach out-streamers (clipped to grsring)
     ring_flow = ''
-    for erx, ery, off in [(50.5, 26.3, 40 * f / 192), (53, 28, 40 * f / 192 + 7)]:
-      ring_flow += (
-          f'<ellipse cx="66" cy="44" rx="{erx}" ry="{ery}" fill="none" stroke="{D}" '
-          f'stroke-opacity=".32" stroke-width=".7" stroke-linecap="round" '
-          f'stroke-dasharray="9 4 3 4" stroke-dashoffset="{off:.2f}"/>'
+    for k, (rx, ry, gw, ge) in enumerate([(50.0, 26.0, 0.20, 0.04), (52.0, 27.4, 0.27, 0.05), (53.5, 28.5, 0.32, 0.055)]):
+      ring_flow += strokes(
+          collar_path(66, 44, rx, ry, gw, ge),
+          D,
+          0.65,
+          0.26,
+          f'stroke-dasharray="18 7 6 9" stroke-dashoffset="{40 * f / 192 + k * 13:.2f}"',
       )
-    out_str = group(cf, ''.join(path(arm(41, 55, 70, 4.2, ph), '#eba0ac', 0.9) for ph in (0, 90, 180, 270)))
+    out_str = group(
+        cf_str,
+        ''.join(
+            path(fluid_arm(40, 55, 78, 4.3, ph, w, r_amp=1.1, r_freq=1.5, r_spd=2, w_amp=0.25, w_freq=2.0, w_spd=2, ph_w=ph * 0.02), '#eba0ac', 0.88)
+            for ph in (0, 90, 180, 270)
+        ),
+    )
     st += f'<g clip-path="url(#grsring)">{ring_flow}{out_str}</g>'
 
     # Storm body
-    st += f'<path transform="{cf}" d="{bd}" fill="url(#stormg)"/>'
+    st += f'<path transform="{ef}" d="{bd}" fill="url(#stormg)"/>'
 
-    # Layered spiral arms with differential rotation + dome shading
+    # Slow-turning, fluid-rippling spiral layers + inward-gliding Shepard wisps
     arms_svg = ''
     layers = [
-        ([0, 180], 44, 20, 200, 5.5, '#983e61', 0.50, -180 * f / 192, 0.5),
-        ([0, 60, 120, 180, 240, 300], 45, 34, 70, 1.3, '#f5e0dc', 0.50, -120 * f / 192, 0.33),
-        ([0, 120, 240], 36, 9, 260, 6.5, '#983e61', 1.00, -240 * f / 192, 0.67),
-        ([60, 180, 300], 31, 13, 200, 2.6, '#ffdbc0', 0.90, -240 * f / 192, 0.67),
-        ([0], 18, 2, 400, 5.5, '#983e61', 1.00, -360 * f / 192, 1.0),
+        ([0, 60, 120, 180, 240, 300], 45, 32, 85, 1.5, '#f5e0dc', 0.55, -60 * f / 192, 0.33, 0.8, 2.0, 2, 0.35, 2.0, 2),
+        ([0, 120, 240], 44, 18, 220, 5.8, '#983e61', 0.48, -120 * f / 192, 0.50, 1.3, 2.5, 2, 0.28, 2.0, 2),
+        ([20, 140, 260], 37, 8, 275, 6.4, '#983e61', 1.00, -120 * f / 192, 0.67, 1.1, 3.0, 2, 0.26, 2.5, 3),
+        ([80, 200, 320], 32, 11, 225, 2.8, '#ffdbc0', 0.90, -120 * f / 192, 0.67, 0.9, 2.5, 3, 0.38, 2.5, 3),
+        ([0, 180], 19, 2.2, 340, 4.8, '#983e61', 1.00, -180 * f / 192, 1.00, 0.55, 2.5, 2, 0.25, 2.0, 2),
     ]
-    for phases, r0, r1, sweep, wmax, col, op, theta, mult in layers:
-      layer_paths = ''.join(path(arm(r0, r1, sweep, wmax, ph), col, op) for ph in phases)
+    for phases, r0, r1, sweep, wmax, col, op, theta, mult, ra, rf, rs, wa, wf, ws in layers:
+      layer_paths = ''.join(
+          path(fluid_arm(r0, r1, sweep, wmax, ph, w, ra, rf, rs, wa, wf, ws, ph * 0.03), col, op)
+          for ph in phases
+      )
       arms_svg += group(f'translate(66 44) scale(1 .5) rotate({theta + spin * mult:.2f})', layer_paths)
+    wisps = ''
+    for k in range(6):
+      tp = (f / 192 + k / 6) % 1
+      ra = 43.0 * (9.0 / 43.0) ** tp
+      rb = max(4.5, ra * 0.66)
+      ph = k * 60.0 - 210.0 * tp + spin * 0.6
+      wop = (0.55 if k % 2 == 0 else 0.42) * sin(pi * tp) ** 1.1
+      wcol = '#ffdbc0' if k % 2 == 0 else '#983e61'
+      wisps += path(fluid_arm(ra, rb, 72, 2.2 * (1 - 0.35 * tp), ph, w, r_amp=0.6, r_freq=1.5, r_spd=2, n=32), wcol, wop)
+    arms_svg += group(ef, wisps)
     st += f'<g clip-path="url(#grs)">{arms_svg}<rect x="10" y="10" width="112" height="68" fill="url(#grsshade)"/></g>'
 
-    # Lavender in-streamers biting into storm edge + rim highlight + core
-    in_str = group(cf, ''.join(path(arm(57, 39, 70, 4.2, ph), '#d0a6f3') for ph in (45, 135, 225, 315)))
+    # Lavender in-streamers biting into storm edge + rim highlight + breathing core
+    in_str = group(
+        cf_str,
+        ''.join(
+            path(fluid_arm(56, 38, 78, 4.1, ph, w, r_amp=1.0, r_freq=1.5, r_spd=2, w_amp=0.25, w_freq=2.0, w_spd=2, ph_w=ph * 0.02), '#d0a6f3')
+            for ph in (45, 135, 225, 315)
+        ),
+    )
     st += f'<g clip-path="url(#grsring)">{in_str}</g>'
-    st += f'<path transform="{cf}" d="{bd}" fill="none" stroke="url(#grsrim)" stroke-width="3" clip-path="url(#grs)"/>'
-    st += oval(66, 44, 3.5, 1.75, '#f9e2af', 0.85)
-    st += oval(66, 44, 1.6, 0.8, '#ffdbc0')
+    st += f'<path transform="{ef}" d="{bd}" fill="none" stroke="url(#grsrim)" stroke-width="3" clip-path="url(#grs)"/>'
+    st += oval(66, 44, f'{3.6 + 0.35 * sin(2 * w):.2f}', f'{1.8 + 0.18 * cos(2 * w):.2f}', '#f9e2af', 0.85)
+    st += oval(66, 44, 1.65, 0.82, '#ffdbc0')
 
-    st_tr = f'translate({1.2 * sin(w):.3f} 0) translate(66 44) rotate(33.7) scale(.934 1) rotate(-33.7) translate(-66 -44)'
+    st_tr = f'translate({1.0 * sin(w):.3f} 0) translate(66 44) rotate(33.7) scale(.934 1) rotate(-33.7) translate(-66 -44)'
     if anim is not None:
       st_tr += f' translate(66 44) scale({storm_sc:.4f}) translate(-66 -44)'
     p += group(st_tr, st)
