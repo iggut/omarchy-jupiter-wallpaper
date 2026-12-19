@@ -72,7 +72,7 @@ def build_video():
   with cf.ThreadPoolExecutor(6) as pool, sp.Popen(
       'ffmpeg -loglevel error -y -framerate 30 -f image2pipe -c:v png -i - '
       '-vf scale=out_color_matrix=smpte170m:out_range=tv,format=yuv420p '
-      '-c:v libx264 -threads 10 -preset veryfast -crf 12 -profile:v high -level:v 6.0 '
+      '-c:v libx264 -threads 10 -preset fast -qp 5 -profile:v high -level:v 6.0 '
       '-g 240 -bf 0 -sc_threshold 0 -colorspace smpte170m -color_primaries smpte170m '
       '-color_trc smpte170m -color_range tv '
       '-x264-params colorprim=smpte170m:transfer=smpte170m:colormatrix=smpte170m '
