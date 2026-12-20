@@ -1,37 +1,98 @@
-# Omarchy Jupiter Wallpaper
+# Omarchy Solar System Wallpapers
 
-Procedural Catppuccin-styled 4K Jupiter animated wallpaper, still, and start intro for [Omarchy](https://omarchy.org).
+Procedural, **Omarchy-themable** 4K Solar System animated wallpapers, lossless stills, and start intros matching the flat-cutout + dry-brush craft of the reference Jupiter wallpaper.
 
 ![Jupiter and Galilean moons preview](outputs/detail.png)
 
-## Features
+## Collection (All 9 Production-Ready)
 
-- **Jupiter:** The atmosphere completes one cycle in 16 seconds while the moons and Red Spot repeat every 8 seconds. Eight continuous cloud belts turn at different speeds, foreshorten at the limb, and curl back into themselves. Inside the Great Red Spot, maroon and peach currents fold into a central swirl that turns once every eight seconds. Two unequal folds draw passing clouds into the sides of the storm.
-- **Galilean moons** — Hand-drawn terrain turns with each moon. The landmarks are stylized and arranged for legibility at wallpaper size. Their positions and scale are illustrative.
-  - **Io** — Sulfur plains, dark volcanic floors, an animated plume and the [red deposit around Pele](https://science.nasa.gov/image-article/apod-1996-december-05-ios-giant-volcano-pele/).
-  - **Europa** — [Paired ridges](https://science.nasa.gov/science-research/double-ridges-dark-spots-and-smooth-icy-plains-on-europa/), branching fractures, scalloped cracks and displaced ice blocks.
-  - **Ganymede** — [Grooved ice and older dark terrain](https://science.nasa.gov/jupiter/jupiter-moons/ganymede/facts/), an irregular frost cap and bright impact rays.
-  - **Callisto** — [Broken rings around Valhalla](https://science.nasa.gov/photojournal/concentric-rings-surrounding-valhalla/), a smaller Asgard basin and 38 crater markings.
-- **Nine smaller moons:** Each has one muted mineral tint and a hand-drawn landmark, from a chipped gold deposit to a scalloped frost cap. Their surface markings rock with the moon while each keeps its own gaze and blink timing.
-- **Start Animation:** 30 fps, 165-frame (5.5 s) one-shot intro matching stock Omarchy intros, flowing seamlessly into the 24 fps, 384-frame (16 s) loop.
+| # | Stem | Status | Description |
+|---|------|--------|-------------|
+| 1 | `1-mercury` | **production** | Caloris & Rembrandt basins, Discovery Rupes scarps, Kuiper/Debussy rays & sodium tail |
+| 2 | `2-venus` | **production** | Retrograde Y-chevron sulfuric cloud deck & north polar dipole |
+| 3 | `3-earth` | **production** | Rotating continents, cyclones, aurora borealis & hero Moon (Luna) |
+| 4 | `4-mars` | **production** | Valles Marineris, Olympus Mons, Chasma Boreale & Phobos/Deimos |
+| 5 | `5-jupiter` | **production** | Turbulent shear belts, Great Red Spot, 4 Galilean & 9 minor moons |
+| 6 | `6-saturn` | **production** | Silky oblate belts, polar hexagon, Cassini-split rings & 9 moons |
+| 7 | `7-uranus` | **production** | 98° sideways ice giant, Epsilon vertical ring & 7 moons |
+| 8 | `8-neptune` | **production** | Supersonic cobalt jets, Great Dark Spot, Scooter & Triton plume |
+| 9 | `9-solar-system` | **production** | Full-screen fake-3D Paper Mario diorama combining all 8 solo planets |
 
-## Files
+Every wallpaper reads semantic tokens from any Omarchy `colors.toml` (dark, light, or monochrome). On Catppuccin Mocha, `5-jupiter` stays **byte-for-byte identical** to the preserved baseline in `outputs/`.
 
-- `outputs/planet.py` — SVG scene generator and 4K loop/still builder (`python3 planet.py build`)
-- `outputs/intro.py` — 4K 30 fps start animation builder (`python3 intro.py`)
-- `outputs/check_loop.py` — After both builds, run `python3 outputs/check_loop.py` from the repo root. It compares unwrapped renders one cycle apart, checks the intro handoff, and measures the decoded eye and collar separately across the midpoint and the seam. The build and checks use Python 3, rsvg-convert and FFmpeg.
-- `outputs/planet.svg` — Editable 4K vector frame
-- `outputs/5-jupiter.webp` — 4K lossless still
-- `outputs/5-jupiter.mp4` — 4K 24 fps seamless 16-second loop
-- `outputs/5-jupiter-intro.mp4` — 4K 30 fps 5.5-second start intro
+## Quick Start
 
-## Install (Omarchy)
+Requires Python 3.12+ (pure stdlib — no pip dependencies), `rsvg-convert`, and `ffmpeg`.
 
 ```bash
-mkdir -p ~/.config/omarchy/backgrounds/catppuccin/{loops,intros}
-cp outputs/5-jupiter.webp ~/.config/omarchy/backgrounds/catppuccin/
-cp outputs/5-jupiter.mp4 ~/.config/omarchy/backgrounds/catppuccin/loops/
-cp outputs/5-jupiter-intro.mp4 ~/.config/omarchy/backgrounds/catppuccin/intros/5-jupiter.mp4
-omarchy theme bg cache
-omarchy theme bg set ~/.config/omarchy/backgrounds/catppuccin/5-jupiter.webp
+# List wallpapers and detected Omarchy themes
+./bin/omarchy-solar list
+./bin/omarchy-solar themes
+
+# Preview a wallpaper across dark & light themes
+./bin/omarchy-solar preview 6-saturn --theme-sheet
+
+# Preview all 9 wallpapers as a 3x3 contact sheet
+./bin/omarchy-solar preview all --theme catppuccin --collection-sheet
+
+# Verify SVG IDs, unwrapped loop seam, dual clock, and intro handoff
+./bin/omarchy-solar verify all --theme catppuccin
+
+# Build 4K lossless WebP still, 24 fps 16 s loop, and 30 fps 5.5 s intro
+# Outputs to ${XDG_CACHE_HOME:-~/.cache}/omarchy/solar-wallpapers/<theme>/
+./bin/omarchy-solar build all --theme tokyo-night
+
+# Use hardware VA-API H.264 encoding when available (falls back to libx264)
+./bin/omarchy-solar build all --theme tokyo-night --encoder auto
+
+# Write outputs to an explicit local directory instead of XDG cache
+./bin/omarchy-solar build all --theme catppuccin --out-dir dist/catppuccin
+
+# Fast still-only build (used on rapid theme switches)
+./bin/omarchy-solar build all --theme gruvbox --still-only
+
+# Preview install actions without touching ${XDG_CONFIG_HOME:-~/.config}/omarchy/
+./bin/omarchy-solar install all --theme catppuccin --dry-run
+```
+
+## Automatic Re-Theming on Omarchy Theme Switch
+
+See [docs/THEMING.md](docs/THEMING.md) or run:
+
+```bash
+./bin/omarchy-solar hook-info
+```
+
+## Arch / Omarchy Package (`PKGBUILD`)
+
+The repository ships a standard Arch Linux `PKGBUILD`, `omarchy-solar-wallpapers.install` scriptlet, and `LICENSE` (MIT):
+
+- Installs `/usr/bin/omarchy-solar` and the `solar` Python package via `python-build` / `python-installer`
+- Installs the `theme-set` hook to `/usr/share/omarchy-solar-wallpapers/hooks/50-solar-wallpapers` (works out of the box with no `OMARCHY_SOLAR_REPO` needed)
+- Stores runtime builds and previews under `${XDG_CACHE_HOME:-~/.cache}/omarchy/solar-wallpapers/` so `/usr` stays read-only
+- Optional hardware H.264 encoding via `--encoder auto|vaapi` (`libva`)
+
+Validate packaging scripts locally with `make pkg-check`.
+
+## Preserved Jupiter Reference (`outputs/`)
+
+The original Catppuccin Jupiter generator and production 4K artifacts remain untouched in `outputs/`:
+
+- `outputs/planet.py`, `outputs/intro.py`, `outputs/check_loop.py`
+- `outputs/planet.svg`, `outputs/5-jupiter.webp`, `outputs/5-jupiter.mp4`, `outputs/5-jupiter-intro.mp4`, `outputs/detail.png`
+
+Run `python3 outputs/check_loop.py` at any time to verify the golden Jupiter build.
+
+## Documentation
+
+- [docs/STYLE_GUIDE.md](docs/STYLE_GUIDE.md) — Jupiter quality & style charter, dual-clock cadence, dark/light theming rules
+- [docs/PLANET_SPECS.md](docs/PLANET_SPECS.md) — Complete scientific & artistic landmark inventory
+- [docs/THEMING.md](docs/THEMING.md) — `colors.toml` mapping, theme sheets & `theme-set` hook setup
+
+## Tests & Checks
+
+```bash
+make test
+make check-loop
+make pkg-check
 ```

@@ -1,0 +1,20 @@
+post_install() {
+  cat <<'EOF'
+==> omarchy-solar-wallpapers installed!
+==> To enable automatic re-theming on Omarchy theme switches, run:
+      omarchy hook install theme-set /usr/share/omarchy-solar-wallpapers/hooks/50-solar-wallpapers
+==> To build and install the 9 Solar System wallpapers for your active theme:
+      omarchy-solar build all --theme current --encoder auto
+      omarchy-solar install all --theme current
+==> Optional config: ${XDG_CONFIG_HOME:-~/.config}/omarchy/solar-wallpapers.conf
+EOF
+}
+
+post_upgrade() {
+  cat <<'EOF'
+==> omarchy-solar-wallpapers upgraded.
+==> Existing wallpapers will rebuild automatically on your next theme switch
+==> if the theme-set hook is installed:
+      omarchy hook install theme-set /usr/share/omarchy-solar-wallpapers/hooks/50-solar-wallpapers
+EOF
+}

@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# Non-blocking Omarchy theme-set hook for Solar System wallpapers.
+# Works both when installed system-wide (omarchy-solar on PATH) and from a git checkout.
+# Install with:
+#   omarchy hook install theme-set /usr/share/omarchy-solar-wallpapers/hooks/50-solar-wallpapers
+# Optional config: ${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/solar-wallpapers.conf
+#   OMARCHY_SOLAR_BIN="/path/to/omarchy-solar"
+#   OMARCHY_SOLAR_REPO="/path/to/omarchy-jupiter-wallpaper"
+#   OMARCHY_SOLAR_TARGETS="all"
+#   OMARCHY_SOLAR_ENCODER="auto"   # auto | vaapi | x264
+#   OMARCHY_SOLAR_STILL_ONLY="0"   # 1 to skip MP4 loops/intros
+#   OMARCHY_SOLAR_AUTO_SET="0"     # 1 to set first wallpaper even if non-solar was active
+set -euo pipefail
+
+THEME_INPUT="${1:-current}"
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp}"
+
+CONF="$CONFIG_HOME/omarchy/solar-wallpapers.conf"
+if [[ -f "$CONF" ]]; then
+  # shellcheck disable=SC1090
+  source "$CONF"
+fi
+
+SOLAR_BIN=""
+if [[ -n "${OMARCHY_SOLAR_BIN:-}" && -x "${OMARCHY_SOLAR_BIN}" ]]; then
+  SOLAR_BIN="${OMARCHY_SOLAR_BIN}"
+elif [[ -n "${OMARCHY_SOLAR_REPO:-}" && -x "${OMARCHY_SOLAR_REPO}/bin/omarchy-solar" ]]; then
+  SOLAR_BIN="${OMARCHY_SOLAR_REPO}/bin/omarchy-solar"
+elif command -v omarchy-solar >/dev/null 2>&1; then
+  SOLAR_BIN="$(command -v omarchy-solar)"
+else
+  exit 0
+fi
+
+TARGETS="${OMARCHY_SOLAR_TARGETS:-all}"
+ENCODER="${OMARCHY_SOLAR_ENCODER:-auto}"
+STILL_ONLY="${OMARCHY_SOLAR_STILL_ONLY:-0}"
+AUTO_SET="${OMARCHY_SOLAR_AUTO_SET:-0}"
+
+# Compute normalized theme slug + expected version/palette hash in one call.
+HASH_OUT="$("$SOLAR_BIN" theme-hash --theme "$THEME_INPUT" --with-slug 2>/dev/null || true)"
+IFS=$'\t' read -r THEME_SLUG EXPECTED_HASH <<<"$HASH_OUT"
+if [[ -z "${THEME_SLUG:-}" || -z "${EXPECTED_HASH:-}" ]]; then
+  exit 0
+fi
+
+STATE_DIR="$STATE_HOME/omarchy/solar-wallpapers"
+mkdir -p "$STATE_DIR"
+LOCK_FILE="$RUNTIME_DIR/omarchy-solar-theme-${THEME_SLUG}.lock"
+LOG_FILE="$STATE_DIR/build.log"
+BG_DIR="$CONFIG_HOME/omarchy/backgrounds/$THEME_SLUG"
+CURRENT_THEME_NAME_FILE="$STATE_HOME/omarchy/current/theme.name"
+
+# Exit immediately if the installed theme directory already matches this version + palette.
+if [[ -f "$BG_DIR/.solar-theme-hash" && "$(<"$BG_DIR/.solar-theme-hash")" == "$EXPECTED_HASH" ]]; then
+  exit 0
+fi
+
+ACTIVE_STEM="$("$SOLAR_BIN" active-stem --targets "$TARGETS" 2>/dev/null || true)"
+REMAINING=""
+if [[ -n "$ACTIVE_STEM" ]]; then
+  REMAINING="$("$SOLAR_BIN" list --targets "$TARGETS" --stems-only --exclude "$ACTIVE_STEM" 2>/dev/null | paste -sd, - || true)"
+fi
+
+run_low_prio() {
+  if command -v ionice >/dev/null 2>&1; then
+    nice -n 15 ionice -c 3 "$@"
+  else
+    nice -n 15 "$@"
+  fi
+}
+
+normalize_slug() {
+  local raw="$1"
+  raw="$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')"
+  printf '%s' "$raw"
+}
+
+theme_is_still_current() {
+  [[ -f "$CURRENT_THEME_NAME_FILE" ]] || return 1
+  local current_slug
+  current_slug="$(normalize_slug "$(<"$CURRENT_THEME_NAME_FILE")")"
+  [[ "$current_slug" == "$THEME_SLUG" ]]
+}
+
+maybe_owe_refresh() {
+  if command -v owe >/dev/null 2>&1 && theme_is_still_current; then
+    owe refresh >/dev/null 2>&1 || true
+  fi
+}
+
+# Spawn coalesced, low-priority background build so theme switching stays instant.
+(
+  flock -n 9 || exit 0
+  {
+    if [[ -f "$BG_DIR/.solar-theme-hash" && "$(<"$BG_DIR/.solar-theme-hash")" == "$EXPECTED_HASH" ]]; then
+      exit 0
+    fi
+
+    echo "[$(date -Is)] Rebuilding Solar System wallpapers for theme: $THEME_SLUG (targets=$TARGETS active=${ACTIVE_STEM:-none} encoder=$ENCODER still_only=$STILL_ONLY)"
+
+    if [[ -n "$ACTIVE_STEM" ]]; then
+      # Phase 1a (< 1s): build and swap the active solar wallpaper still first.
+      run_low_prio "$SOLAR_BIN" build "$ACTIVE_STEM" --theme "$THEME_SLUG" --still-only
+      set_args=()
+      if theme_is_still_current; then
+        set_args+=(--set)
+      fi
+      if [[ "$STILL_ONLY" == "1" && -z "$REMAINING" ]]; then
+        run_low_prio "$SOLAR_BIN" install "$ACTIVE_STEM" --theme "$THEME_SLUG" "${set_args[@]}"
+      else
+        run_low_prio "$SOLAR_BIN" install "$ACTIVE_STEM" --theme "$THEME_SLUG" --no-hash --no-cache "${set_args[@]}"
+      fi
+
+      # Phase 1b: build remaining stills so the picker updates quickly.
+      if [[ -n "$REMAINING" ]]; then
+        run_low_prio "$SOLAR_BIN" build "$REMAINING" --theme "$THEME_SLUG" --still-only
+        if [[ "$STILL_ONLY" == "1" ]]; then
+          run_low_prio "$SOLAR_BIN" install "$REMAINING" --theme "$THEME_SLUG"
+        else
+          run_low_prio "$SOLAR_BIN" install "$REMAINING" --theme "$THEME_SLUG" --no-hash
+        fi
+      fi
+
+      if [[ "$STILL_ONLY" != "1" ]]; then
+        # Phase 2a: encode active wallpaper loop + intro first.
+        run_low_prio "$SOLAR_BIN" build "$ACTIVE_STEM" --theme "$THEME_SLUG" --encoder "$ENCODER"
+        if [[ -n "$REMAINING" ]]; then
+          run_low_prio "$SOLAR_BIN" install "$ACTIVE_STEM" --theme "$THEME_SLUG" --no-hash --no-cache
+        else
+          run_low_prio "$SOLAR_BIN" install "$ACTIVE_STEM" --theme "$THEME_SLUG"
+        fi
+        maybe_owe_refresh
+
+        # Phase 2b: encode remaining wallpapers in the background, then mark hash fresh.
+        if [[ -n "$REMAINING" ]]; then
+          run_low_prio "$SOLAR_BIN" build "$REMAINING" --theme "$THEME_SLUG" --encoder "$ENCODER"
+          run_low_prio "$SOLAR_BIN" install "$REMAINING" --theme "$THEME_SLUG"
+          maybe_owe_refresh
+        fi
+      fi
+    else
+      # No active solar wallpaper: rebuild all configured targets in two phases.
+      run_low_prio "$SOLAR_BIN" build "$TARGETS" --theme "$THEME_SLUG" --still-only
+      set_args=()
+      if [[ "$AUTO_SET" == "1" ]] && theme_is_still_current; then
+        set_args+=(--set)
+      fi
+      if [[ "$STILL_ONLY" == "1" ]]; then
+        run_low_prio "$SOLAR_BIN" install "$TARGETS" --theme "$THEME_SLUG" "${set_args[@]}"
+      else
+        run_low_prio "$SOLAR_BIN" install "$TARGETS" --theme "$THEME_SLUG" --no-hash "${set_args[@]}"
+        run_low_prio "$SOLAR_BIN" build "$TARGETS" --theme "$THEME_SLUG" --encoder "$ENCODER"
+        run_low_prio "$SOLAR_BIN" install "$TARGETS" --theme "$THEME_SLUG"
+        maybe_owe_refresh
+      fi
+    fi
+
+    echo "[$(date -Is)] Completed theme rebuild for: $THEME_SLUG"
+  } >>"$LOG_FILE" 2>&1
+) 9>"$LOCK_FILE" </dev/null >/dev/null 2>&1 &

@@ -1,3 +1,10 @@
 __pycache__/
 *.pyc
 work/
+dist/
+build/
+pkg/
+src/
+*.egg-info/
+*.pkg.tar.*
+
