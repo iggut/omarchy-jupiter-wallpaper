@@ -21,8 +21,8 @@ from ..svg import SvgIds, group, oval, path, pts_d, render_cut_grad, strokes
 from ..surface import SurfaceMap, render_eye_pair
 from ..theme import ThemePalette, mix
 
-OBLATE = 0.91
-POLAR_RY = RADIUS * OBLATE  # 202.02
+OBLATE = 0.92
+POLAR_RY = RADIUS * OBLATE  # 204.24
 RING_RY_RATIO = 0.255
 
 # Storm center in Saturn's oblate local coords
@@ -32,23 +32,23 @@ STORM_CY = -50.0
 # latitude height (in oblate-scaled coords), half width, arc travelled per 16s loop,
 # phase, wave amplitude, warm wash attr (or None)
 SATURN_BELTS = [
-    (-164, 3.2, 132, 1.4, 0.36, None),
-    (-138, 6.8, 174, 4.1, 0.66, "gold"),
-    (-104, 11.4, 210, 1.9, 0.92, "peach"),
-    (-64, 7.8, 180, 3.2, 0.78, "gold"),
-    (-22, 14.8, 232, 5.0, 1.00, "storm_rim"),
-    (20, 9.2, 194, 0.8, 0.80, "peach"),
-    (64, 10.8, 168, 2.7, 0.70, "gold"),
-    (110, 8.8, 154, 4.4, 0.56, "peach"),
-    (146, 7.6, 140, 1.7, 0.42, "gold"),
-    (176, 5.4, 124, 3.5, 0.30, None),
+    (-164, 3.2, 98, 1.4, 0.36, None),
+    (-138, 6.8, 128, 4.1, 0.66, "gold"),
+    (-104, 11.4, 156, 1.9, 0.92, "peach"),
+    (-64, 7.8, 134, 3.2, 0.78, "gold"),
+    (-22, 14.8, 170, 5.0, 1.00, "storm_rim"),
+    (20, 9.2, 144, 0.8, 0.80, "peach"),
+    (64, 10.8, 126, 2.7, 0.70, "gold"),
+    (110, 8.8, 114, 4.4, 0.56, "peach"),
+    (146, 7.6, 104, 1.7, 0.42, "gold"),
+    (176, 5.4, 92, 3.5, 0.30, None),
 ]
 
 # Solo medallion pose: monumental oblate framing matching Jupiter's poster weight
 SOLO_TX = 960.0
-SOLO_TY = 680.0
+SOLO_TY = 706.0
 SOLO_TILT = -11.0
-SOLO_SCALE = 0.74
+SOLO_SCALE = 0.88
 
 # 9 Saturnian moons:
 #   5 major hero moons (Titan, Enceladus, Iapetus, Rhea, Mimas)
@@ -279,10 +279,11 @@ def _polar_hexagon(w_slow: float, w_fast: float, cut_url: str, pal: ThemePalette
       pts.append((rx * r_mod * cos(t), cy + ry * r_mod * sin(t)))
     return pts
 
-  outer = hex_pts(82.0, 22.8, w_slow, 0.095)
-  collar = hex_pts(66.0, 18.2, w_slow, 0.088)
-  jet = hex_pts(51.0, 14.0, w_slow, 0.082)
-  inner = hex_pts(32.0, 9.0, w_slow, 0.056)
+  h_phase = w_slow / 6.0  # Advance 1 symmetric facet per 16 s (6x calmer, seamless)
+  outer = hex_pts(82.0, 22.8, h_phase, 0.095)
+  collar = hex_pts(66.0, 18.2, h_phase, 0.088)
+  jet = hex_pts(51.0, 14.0, h_phase, 0.082)
+  inner = hex_pts(32.0, 9.0, h_phase, 0.056)
   res = (
       path(pts_d(outer), hex_base, 0.56)
       + path(pts_d(collar), cut_url, 0.62)
@@ -295,13 +296,13 @@ def _polar_hexagon(w_slow: float, w_fast: float, cut_url: str, pal: ThemePalette
   if detail == "full":
     # Tapered shear ripples + corner vortex curls along each of the 6 hexagonal jet facets
     for k in range(6):
-      c_ang = w_slow + tau * k / 6.0
+      c_ang = h_phase + tau * k / 6.0
       left, right = [], []
       hi_l, hi_r = [], []
       for j in range(25):
         u = j / 24.0
         t = c_ang + (u - 0.5) * 0.72
-        r_mod = 1.0 + 0.086 * cos(6 * (t - w_slow)) + 0.018 * sin(12 * (t - w_slow))
+        r_mod = 1.0 + 0.086 * cos(6 * (t - h_phase)) + 0.018 * sin(12 * (t - h_phase))
         h = 2.1 * sin(pi * u) ** 1.15
         left.append(((61.0 - h) * r_mod * cos(t), cy + (16.8 - h * 0.28) * r_mod * sin(t)))
         right.append(((61.0 + h) * r_mod * cos(t), cy + (16.8 + h * 0.28) * r_mod * sin(t)))
@@ -311,12 +312,12 @@ def _polar_hexagon(w_slow: float, w_fast: float, cut_url: str, pal: ThemePalette
       res += path(pts_d(left + right[::-1]), pal.cut_shadow, 0.62)
       res += path(pts_d(hi_l + hi_r[::-1]), pal.cut_highlight, 0.50)
       # Corner shear curl eddy hugging each hexagonal vertex
-      va = w_slow + tau * k / 6.0
+      va = h_phase + tau * k / 6.0
       vr = 1.0 + 0.088
       vx, vy = 72.0 * vr * cos(va), cy + 19.8 * vr * sin(va)
       res += oval(f"{vx:.2f}", f"{vy:.2f}", 5.2, 1.7, pal.gold, 0.42)
 
-    # 6 staggered-lifetime spiral streamers revolving inside the polar eye (8 s fast clock)
+    # 6 staggered-lifetime spiral streamers revolving calmly inside the polar eye (Jupiter GRS rate)
     for arm, age0, r0, r1, wid, col, op in (
         (0.0, 0.05, 29.0, 5.5, 2.3, pal.storm_rim, 0.84),
         (1.05, 0.22, 26.0, 5.0, 2.0, pal.gold, 0.78),
@@ -330,7 +331,7 @@ def _polar_hexagon(w_slow: float, w_fast: float, cut_url: str, pal: ThemePalette
       la, lb = [], []
       for j in range(29):
         u = j / 28.0
-        t = arm - w_fast + u * 3.6
+        t = arm - tau * age * 0.25 + u * 3.6
         r = r0 + (r1 - r0) * u
         h = wid * env * sin(pi * u) ** 0.85
         la.append(((r - h) * cos(t), cy + 0.28 * (r - h) * sin(t)))
@@ -346,7 +347,7 @@ def _dragon_storm_wake(cx: float, cy: float, w_fast: float, pal: ThemePalette, c
   for j in range(n + 1):
     u = j / n
     wx = cx - 22.0 - 78.0 * u
-    slip = 2.8 * sin(u * 8.0 - 2 * w_fast) + 1.1 * sin(u * 15.0 - 3 * w_fast)
+    slip = 2.8 * sin(u * 8.0 - w_fast) + 1.1 * sin(u * 15.0 - 2 * w_fast)
     wy = cy + slip + 5.5 * (u ** 1.3)
     h = (sin(pi * u) ** 1.15) * (6.2 + 2.2 * cos(u * 7.0 - w_fast))
     wt.append((wx, wy - h))
@@ -358,7 +359,7 @@ def _dragon_storm_wake(cx: float, cy: float, w_fast: float, pal: ThemePalette, c
   for j in range(32):
     u = j / 31.0
     wx = cx - 26.0 - 66.0 * u
-    wy = cy - 1.5 + 3.6 * sin(u * 9.0 - 2 * w_fast + 0.8) + 4.5 * (u ** 1.3)
+    wy = cy - 1.5 + 3.6 * sin(u * 9.0 - w_fast + 0.8) + 4.5 * (u ** 1.3)
     h = 2.0 * (sin(pi * u) ** 1.1)
     ft.append((wx, wy - h))
     fb.append((wx, wy + h))
@@ -424,7 +425,7 @@ def _saturn_oval_storm(w_fast: float, cut_url: str, pal: ThemePalette, ids: SvgI
   for start, age0, sweep, r0, r1, wid, col, op in ribbons:
     age = (w_fast / tau + age0) % 1.0
     env = 1.0 - cos(pi * age) ** 6
-    s0 = start - w_fast
+    s0 = start - tau * age * 0.28
     la, lb = [], []
     for j in range(n_rib + 1):
       u = j / n_rib
@@ -502,36 +503,36 @@ def _saturn_rings(
 
   parts: list[str] = []
   # C ring (Crepe ring — delicate translucent gauze with Colombo inner ripple)
-  parts.append(_ring_band(254, 276, front, pal.cut_shadow, 0.22 + shimmer, steps))
-  parts.append(_ring_band(276, 293, front, pal.chalk_dark, 0.30 + shimmer, steps))
+  parts.append(_ring_band(244, 260, front, pal.cut_shadow, 0.22 + shimmer, steps))
+  parts.append(_ring_band(260, 274, front, pal.chalk_dark, 0.30 + shimmer, steps))
   # B ring (brightest, densest multi-ringlet showcase)
-  parts.append(_ring_band(294, 314, front, pal.peach, 0.62 + shimmer, steps))
-  parts.append(_ring_band(314, 336, front, pal.gold, 0.84 + shimmer, steps))
-  parts.append(_ring_band(336, 353, front, pal.storm_rim, 0.78 - shimmer, steps))
-  parts.append(_ring_band(353, 366, front, pal.peach, 0.68 - shimmer, steps))
-  # Cassini Division gap: 366 .. 384 (open negative space + delicate Huygens ringlet!)
+  parts.append(_ring_band(275, 291, front, pal.peach, 0.62 + shimmer, steps))
+  parts.append(_ring_band(291, 308, front, pal.gold, 0.84 + shimmer, steps))
+  parts.append(_ring_band(308, 321, front, pal.storm_rim, 0.78 - shimmer, steps))
+  parts.append(_ring_band(321, 331, front, pal.peach, 0.68 - shimmer, steps))
+  # Cassini Division gap: 331 .. 345 (open negative space + delicate Huygens ringlet!)
   if detail == "full":
-    parts.append(strokes(_ring_arc(372.5, start, end, 68), pal.gold, 0.85, 0.32))
+    parts.append(strokes(_ring_arc(336.5, start, end, 68), pal.gold, 0.85, 0.32))
   # A ring (luminous outer band split by Encke & Keeler gaps)
-  parts.append(_ring_band(384, 412, front, pal.chalk, 0.62 - shimmer, steps))
-  parts.append(_ring_band(412, 419, front, pal.blush, 0.56, steps))
-  # Encke Gap: 419 .. 423
-  parts.append(_ring_band(423, 431, front, pal.blush_bright, 0.54, steps))
-  # Subtle Keeler gap: 431 .. 433.5
-  parts.append(_ring_band(433.5, 435.5, front, pal.cut_highlight, 0.42, steps))
+  parts.append(_ring_band(345, 366, front, pal.chalk, 0.62 - shimmer, steps))
+  parts.append(_ring_band(366, 372, front, pal.blush, 0.56, steps))
+  # Encke Gap: 372 .. 375.5
+  parts.append(_ring_band(375.5, 381.5, front, pal.blush_bright, 0.54, steps))
+  # Subtle Keeler gap: 381.5 .. 383.5
+  parts.append(_ring_band(383.5, 385.5, front, pal.cut_highlight, 0.42, steps))
 
   if detail == "full":
     # Fine concentric ringlet micro-structure across B & A rings
     ringlets = (
-        (294, pal.cut_highlight, 1.2, 0.48),
-        (305, pal.ridge_dark, 0.9, 0.34),
-        (322, pal.ejecta_core, 1.8, 0.56),
-        (332, pal.peach, 1.1, 0.40),
-        (344, pal.blush_bright, 1.6, 0.52),
-        (366, pal.storm_rim, 1.3, 0.68),
-        (384, pal.cut_highlight, 1.2, 0.54),
-        (398, pal.frost, 1.0, 0.36),
-        (419, pal.blush_bright, 0.9, 0.44),
+        (275, pal.cut_highlight, 1.2, 0.48),
+        (284, pal.ridge_dark, 0.9, 0.34),
+        (297, pal.ejecta_core, 1.8, 0.56),
+        (305, pal.peach, 1.1, 0.40),
+        (315, pal.blush_bright, 1.6, 0.52),
+        (331, pal.storm_rim, 1.3, 0.68),
+        (345, pal.cut_highlight, 1.2, 0.54),
+        (356, pal.frost, 1.0, 0.36),
+        (372, pal.blush_bright, 0.9, 0.44),
     )
     for rx, col, sw, op in ringlets:
       parts.append(strokes(_ring_arc(rx, start, end, 72), col, sw, op))
@@ -546,10 +547,10 @@ def _saturn_rings(
         fade = sin(pi * ((ang - pi - 0.25) / (pi - 0.5))) ** 1.15
       a0, a1 = ang - 0.058, ang + 0.058
       spoke = [
-          (298 * cos(a0), 298 * RING_RY_RATIO * sin(a0)),
-          (362 * cos(a0 + 0.025), 362 * RING_RY_RATIO * sin(a0 + 0.025)),
-          (362 * cos(a1 + 0.025), 362 * RING_RY_RATIO * sin(a1 + 0.025)),
-          (298 * cos(a1), 298 * RING_RY_RATIO * sin(a1)),
+          (278 * cos(a0), 278 * RING_RY_RATIO * sin(a0)),
+          (328 * cos(a0 + 0.025), 328 * RING_RY_RATIO * sin(a0 + 0.025)),
+          (328 * cos(a1 + 0.025), 328 * RING_RY_RATIO * sin(a1 + 0.025)),
+          (278 * cos(a1), 278 * RING_RY_RATIO * sin(a1)),
       ]
       parts.append(path(pts_d(spoke), pal.cut_highlight, 0.17 * fade))
 
@@ -584,26 +585,26 @@ def _saturn_rings(
             inner_a.append(((mid - hw) * cos(t), (mid - hw) * RING_RY_RATIO * sin(t)))
           parts.append(path(pts_d(outer_a + inner_a[::-1]), col, op_max))
 
-    # Inner B-ring orbits at 2 rev / 16 s (= 1 * w_fast); outer A-ring orbits at 1 rev / 16 s (= w_slow)
-    _kepler_arcs(4, 304.0, 356.0, 0.72, w_fast, pal.ejecta_core, 0.24)
-    _kepler_arcs(3, 386.0, 416.0, 0.64, w_slow, pal.cut_highlight, 0.20)
+    # Calm symmetric Keplerian shimmer: B-ring 2-slot advance / 16 s, A-ring 1-slot advance / 16 s
+    _kepler_arcs(4, 282.0, 324.0, 0.72, w_slow / 2.0, pal.ejecta_core, 0.24)
+    _kepler_arcs(3, 347.0, 370.0, 0.64, w_slow / 3.0, pal.cut_highlight, 0.20)
 
-    # Braided F-ring outer hairline waving smoothly on the 8s fast clock
+    # Braided F-ring outer hairline waving calmly on the 16s slow clock
     f_pts = []
     for j in range(steps + 1):
       t = start + (end - start) * j / steps
-      fr = 442.0 + 1.8 * sin(9 * t - w_fast) + 0.9 * cos(15 * t + 2 * w_fast)
+      fr = 390.0 + 1.6 * sin(9 * t - w_slow) + 0.8 * cos(15 * t + 2 * w_slow)
       f_pts.append((fr * cos(t), fr * RING_RY_RATIO * sin(t)))
     parts.append(strokes("M" + " ".join(f"{x:.2f},{y:.2f}" for x, y in f_pts), pal.rim_light, 1.35, 0.58))
 
-    # 8 diamond ice-crystal glints gliding continuously along the sunlit front ring
+    # 8 diamond ice-crystal glints gliding calmly along the sunlit front ring (16 s cycle)
     if front:
       glint_tracks = (
-          (0.06, 0.52, 344, 3.2), (0.38, 0.44, 396, 2.5), (0.72, 0.50, 326, 2.6), (1.06, 0.46, 354, 2.9),
-          (1.42, 0.48, 336, 2.4), (1.84, 0.42, 394, 2.5), (2.18, 0.46, 338, 2.7), (2.52, 0.48, 426, 2.3),
+          (0.06, 0.52, 314, 3.2), (0.38, 0.44, 355, 2.5), (0.72, 0.50, 298, 2.6), (1.06, 0.46, 322, 2.9),
+          (1.42, 0.48, 306, 2.4), (1.84, 0.42, 353, 2.5), (2.18, 0.46, 310, 2.7), (2.52, 0.48, 378, 2.3),
       )
       for idx, (ang0, sweep, r, gr) in enumerate(glint_tracks):
-        tp = (2 * (w_fast / tau) + idx / 8.0) % 1.0
+        tp = (w_slow / tau + idx / 8.0) % 1.0
         ang = ang0 + sweep * tp
         gx, gy = r * cos(ang), r * RING_RY_RATIO * sin(ang)
         pulse = _q(sin(pi * tp) ** 1.2)
@@ -622,10 +623,10 @@ def _saturn_rings(
   if not front:
     clip_id = ids.i("back_ring_clip")
     sh_id = ids.i("ring_sh_grad")
-    full_back = _ring_band(252, 438, False, pal.ink, 1.0, steps)
+    full_back = _ring_band(242, 387, False, pal.ink, 1.0, steps)
     sh_op = "0.72" if detail == "full" else "0.48"
     sh_grad = (
-        f'<linearGradient id="{sh_id}" gradientUnits="userSpaceOnUse" x1="-175" y1="-44" x2="-390" y2="-92">'
+        f'<linearGradient id="{sh_id}" gradientUnits="userSpaceOnUse" x1="-175" y1="-44" x2="-348" y2="-84">'
         f'<stop offset="0" stop-color="{pal.ink}" stop-opacity="{sh_op}"/>'
         f'<stop offset=".72" stop-color="{pal.ink}" stop-opacity="0.42"/>'
         f'<stop offset="1" stop-color="{pal.ink}" stop-opacity="0"/>'
@@ -636,7 +637,7 @@ def _saturn_rings(
     for j in range(17):
       t = pi + 0.58 * (j / 16.0)
       sh_pts.append((RADIUS * 0.99 * cos(t), POLAR_RY * 0.99 * sin(t)))
-    sh_pts.extend([(-448, -118), (-448, -2), (-230, -2)])
+    sh_pts.extend([(-396, -108), (-396, -2), (-228, -2)])
     ring_svg += (
         sh_grad
         + f'<clipPath id="{clip_id}">{full_back}</clipPath>'
@@ -687,8 +688,8 @@ def _enceladus_map(m: SurfaceMap, pal: ThemePalette) -> str:
 
 
 def _enceladus_plume(f: float, w: float, pal: ThemePalette, ids: SvgIds) -> str:
-  """Io-grade billowing south-polar cryogeyser fountain (3 eruptive cycles / 8 s)."""
-  b3 = 3 * w
+  """Io-grade billowing south-polar cryogeyser fountain (2 eruptive cycles / 8 s)."""
+  b2 = 2 * w
   cx = 0.45 * sin(2 * w)
   pback = ids.i("eplume_back")
   phaze = ids.i("eplume_haze")
@@ -711,7 +712,7 @@ def _enceladus_plume(f: float, w: float, pal: ThemePalette, ids: SvgIds) -> str:
       f'<stop offset="1" stop-color="{pal.frost}" stop-opacity="0"/>'
       "</linearGradient>"
   )
-  sx, sy = 0.90 + 0.14 * sin(b3 - 0.5), 0.82 + 0.24 * sin(b3)
+  sx, sy = 0.90 + 0.14 * sin(b2 - 0.5), 0.82 + 0.24 * sin(b2)
   fan = (
       path("M-6.8 1.2 C-6.6 -6.2 -3.6 -9.0 0 -9.0 C3.6 -9.0 6.6 -6.2 6.8 1.2 Z", f"url(#{pback})")
       + path("M-6.0 1.2 C-5.8 -5.8 -3.2 -8.2 0 -8.2 C3.2 -8.2 5.8 -5.8 6.0 1.2 Z", f"url(#{phaze})")
@@ -723,7 +724,7 @@ def _enceladus_plume(f: float, w: float, pal: ThemePalette, ids: SvgIds) -> str:
   )
   waves = ""
   for k in range(3):
-    tp = (3 * f / FAST_FRAMES + k / 3.0) % 1.0
+    tp = (2 * f / FAST_FRAMES + k / 3.0) % 1.0
     wy = -0.8 - 7.8 * tp**0.82
     wx = cx * tp
     rw = 1.1 + 4.1 * tp**1.15
@@ -737,7 +738,7 @@ def _enceladus_plume(f: float, w: float, pal: ThemePalette, ids: SvgIds) -> str:
     )
   pg += group(f"scale({sx:.3f} {sy:.3f})", fan) + waves
   for k in range(10):
-    tp = (3 * f / FAST_FRAMES + k / 10.0) % 1.0
+    tp = (2 * f / FAST_FRAMES + k / 10.0) % 1.0
     uu = 0.58 + 0.42 * ((k * 3) % 10) / 9.0
     sig = 1 if k % 2 == 0 else -1
     px = sig * (0.9 + 6.9 * uu * tp)
@@ -864,8 +865,8 @@ def _render_moon(
       b = _titan_map(m, pal)
     elif name == "enceladus":
       b = _enceladus_map(m, pal)
-      b3 = 3 * w_fast
-      vg = 0.85 + 0.25 * sin(b3 + 0.4)
+      b2 = 2 * w_fast
+      vg = 0.85 + 0.25 * sin(b2 + 0.4)
       b += group(
           "rotate(162) translate(0 -22.5)",
           oval(0, 0.45, f"{2.6 * vg:.2f}", f"{1.0 * vg:.2f}", pal.ice, 0.92)
@@ -968,7 +969,7 @@ class SaturnWallpaper(PlanetWallpaper):
   orrery_phase_deg = 38.0
 
   def render_paper_backing(self, border_px: float = 18.0) -> str:
-    rx_ring = 444.0 + border_px
+    rx_ring = 392.0 + border_px
     ry_ring = rx_ring * RING_RY_RATIO
     return (
         f'<ellipse rx="{RADIUS + border_px:.2f}" ry="{POLAR_RY + border_px:.2f}"/>'
@@ -1085,15 +1086,15 @@ class SaturnWallpaper(PlanetWallpaper):
           "ffmpeg", "-v", "error", "-i", str(video_path), "-vf",
           f"crop={crop}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
       ])
-      if len(pixels) != LOOP_FRAMES * size:
-        raise ValueError(f"Expected {LOOP_FRAMES} decoded frames for {name}")
+      if len(pixels) != self.loop_frames * size:
+        raise ValueError(f"Expected {self.loop_frames} decoded frames for {name}")
 
       def change(k: int) -> float:
-        a = ((k - 1) % LOOP_FRAMES) * size
-        b = (k % LOOP_FRAMES) * size
+        a = ((k - 1) % self.loop_frames) * size
+        b = (k % self.loop_frames) * size
         return sum(abs(pixels[a + i] - pixels[b + i]) for i in range(0, size, 3)) / (size // 3)
 
-      for k in range(0, LOOP_FRAMES, FAST_FRAMES):
+      for k in range(0, self.loop_frames, self.fast_frames):
         nearby = median(change(k + j) for j in range(-5, 6) if j)
         step = change(k)
         print(f"Saturn {name} RGB change at frame {k} {step:.3f}, nearby median {nearby:.3f}")

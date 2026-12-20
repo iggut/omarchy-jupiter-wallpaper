@@ -15,7 +15,7 @@ Every wallpaper in `solar/` derives its colors dynamically from Omarchy's standa
 When `omarchy-theme-color` is unavailable (e.g., offline environments, clean chroots, or `OMARCHY_SOLAR_NO_OMARCHY_THEME_COLOR=1`), it falls back to a pure-Python `tomllib` reader with Omarchy's legacy alias cascade.
 
 ### Catppuccin Mocha Exact Reference
-When loading `catppuccin` with Mocha's canonical colors (`background = "#1e1e2e"`, `magenta = "#f5c2e7"`, `accent = "#89b4fa"`), `solar/theme.py` returns the exact reference hex palette so Jupiter renders **byte-for-byte identical** to `outputs/planet.py`.
+When loading `catppuccin` with Mocha's canonical colors (`background = "#1e1e2e"`, `magenta = "#f5c2e7"`, `accent = "#89b4fa"`), `solar/theme.py` returns the exact reference hex palette matching the original `outputs/` Catppuccin Mocha reference palette.
 
 ### Dark vs. Light vs. Monochrome Themes
 - **Dark themes (`mode = "dark"`):** `void == ink` (blended from `dark_background` and `background`). Luminous `sky_start → sky_end` gradient with WCAG contrast safeguards against `ink`.

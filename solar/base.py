@@ -31,6 +31,8 @@ class PlanetWallpaper(ABC):
   subtitle: str = ""
 
   # Medallion pose & stars
+  fast_frames: int = FAST_FRAMES
+  loop_frames: int = LOOP_FRAMES
   axial_tilt_deg: float = -9.0
   stars: tuple[tuple[float, float, float], ...] = ()
   companion_count: int = 0
@@ -79,7 +81,7 @@ class PlanetWallpaper(ABC):
   ) -> str:
     from math import tau
 
-    w = tau * f_fast / FAST_FRAMES
+    w = tau * f_fast / self.fast_frames
     out = []
     for i, (x, y, r) in enumerate(self.stars):
       ss = 1.0 if anim is None else anim["stars"][i]
@@ -118,7 +120,7 @@ class PlanetWallpaper(ABC):
     )
 
   def scene(self, f: float, palette: ThemePalette, anim: dict | None = None) -> bytes:
-    return self.draw_frame(f % FAST_FRAMES, f % LOOP_FRAMES, palette, anim)
+    return self.draw_frame(f % self.fast_frames, f % self.loop_frames, palette, anim)
 
   def intro_params(self, k: int) -> dict:
     order = list(self.companion_order) if self.companion_order else list(range(self.companion_count))

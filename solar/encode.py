@@ -213,11 +213,12 @@ def build_loop_mp4(
     out_mp4: Path,
     *,
     workers: int = 6,
-    frames: int = LOOP_FRAMES,
+    frames: int | None = None,
     encoder: str = "x264",
     vaapi_device: str | None = None,
 ) -> Path:
   resolved_enc, resolved_dev = resolve_encoder(encoder, vaapi_device=vaapi_device)
+  total_frames = wallpaper.loop_frames if frames is None else frames
   out_mp4.parent.mkdir(parents=True, exist_ok=True)
   tmp = out_mp4.with_suffix(".tmp.mp4")
 
@@ -226,7 +227,7 @@ def build_loop_mp4(
 
   cmd = _build_encode_cmd(
       fps=FPS,
-      gop=frames,
+      gop=total_frames,
       out_path=tmp,
       encoder=resolved_enc,
       vaapi_device=resolved_dev,
@@ -234,7 +235,7 @@ def build_loop_mp4(
   return _encode_png_stream(
       cmd=cmd,
       render_fn=render,
-      frames=frames,
+      frames=total_frames,
       workers=workers,
       tmp=tmp,
       out_mp4=out_mp4,

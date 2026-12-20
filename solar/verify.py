@@ -61,7 +61,7 @@ def verify_wallpaper(
 ) -> dict[str, object]:
   """Run the full verification suite for a wallpaper under a given theme."""
   s0 = wallpaper.scene(0, palette)
-  s_mid = wallpaper.scene(FAST_FRAMES, palette)
+  s_mid = wallpaper.scene(wallpaper.fast_frames, palette)
   s_intro_mid = wallpaper.intro_frame(80, palette)
   s_intro_end = wallpaper.intro_frame(INTRO_FRAMES - 1, palette)
 
@@ -69,16 +69,16 @@ def verify_wallpaper(
   check_unique_svg_ids(s_intro_mid, f"{wallpaper.stem} intro(80)")
 
   for f in (0, 0.5):
-    for boundary in (FAST_FRAMES, LOOP_FRAMES):
+    for boundary in (wallpaper.fast_frames, wallpaper.loop_frames):
       incoming = wallpaper.scene(boundary + f, palette)
-      outgoing = wallpaper.draw_frame(f + FAST_FRAMES, boundary + f, palette)
+      outgoing = wallpaper.draw_frame(f + wallpaper.fast_frames, boundary + f, palette)
       if rasterize_svg(incoming, width=raster_width) != rasterize_svg(outgoing, width=raster_width):
         raise ValueError(
             f"{wallpaper.stem} ({palette.slug}): unwrapped scene fails to repeat at frame {boundary + f}"
         )
 
   if s0 == s_mid:
-    raise ValueError(f"{wallpaper.stem}: slow 16s cycle repeats prematurely at frame {FAST_FRAMES}")
+    raise ValueError(f"{wallpaper.stem}: slow loop cycle repeats prematurely at frame {wallpaper.fast_frames}")
 
   if s_intro_end != s0:
     raise ValueError(f"{wallpaper.stem}: intro frame {INTRO_FRAMES - 1} does not land on scene(0)")
@@ -96,7 +96,7 @@ def verify_wallpaper(
     if not video_path.is_file():
       raise FileNotFoundError(f"Video not found: {video_path}")
     wallpaper.verify_extra(video_path)
-    check_generic_video_seam(video_path)
+    check_generic_video_seam(video_path, frames=wallpaper.loop_frames)
     result["video_verified"] = str(video_path)
 
   return result

@@ -239,13 +239,13 @@ def _spiral_cyclone(lon0_deg: float, lat_deg: float, deg_r: float, w_slow: float
   ]
   m.line(tail_knots, 10.5, pal.frost, 0.56 * fade, steps=4)
   m.line([(lo + 0.5, la + 0.8) for lo, la in tail_knots], 5.6, pal.catchlight, 0.70 * fade, steps=4)
-  # 5 tapered feathered hurricane arms rotating cleanly on the 8 s fast clock
-  for k in range(5):
-    arm = tau * k / 5.0
+  # 6 symmetric alternating hurricane arms rotating calmly (2 rev / 48 s = 3x slower)
+  for k in range(6):
+    arm = tau * k / 6.0
     knots = []
     for j in range(10):
       u = j / 9.0
-      t = arm - w_fast + phase + u * 3.4
+      t = arm - 2.0 * w_slow + phase + u * 3.4
       r = deg_r * (0.18 + 0.92 * u)
       knots.append((lon0_deg + r * cos(t) / clat, lat_deg + r * sin(t)))
     m.line(knots, 4.4 if k % 2 == 0 else 3.2, pal.catchlight if k % 2 == 0 else pal.frost, 0.84 * fade, steps=4)
@@ -292,7 +292,7 @@ def _aurora_borealis(w_fast: float, pal: ThemePalette, ids: SvgIds) -> str:
       t = j / n
       ang = ang0 + span * t
       env = sin(pi * t) ** 1.15
-      r_top = 223.0 + amp1 * env + amp2 * sin(t * 13.0 - 2 * w_fast + ph) * env
+      r_top = 223.0 + amp1 * env + amp2 * sin(t * 13.0 - w_fast + ph) * env
       bot.append((220.5 * cos(ang), 220.5 * sin(ang)))
       top.append((r_top * cos(ang), r_top * sin(ang)))
     out.append(path(pts_d(top + bot[::-1]), f"url(#{gid})", op))
@@ -326,6 +326,7 @@ class EarthWallpaper(PlanetWallpaper):
   title = "Earth"
   status = "production"
   subtitle = "3D rotating continents, Arctic ice cap, city lights, cyclones, aurora & Luna"
+  loop_frames = 3 * LOOP_FRAMES
   axial_tilt_deg = -23.4
   companion_count = 1
   companion_order = (0,)
@@ -348,7 +349,7 @@ class EarthWallpaper(PlanetWallpaper):
       anim: dict | None = None,
   ) -> str:
     ids = SvgIds(id_prefix)
-    w_slow = tau * f_slow / LOOP_FRAMES
+    w_slow = tau * f_slow / self.loop_frames
     w_fast = tau * f_fast / FAST_FRAMES
     ball_id = ids.i("ball")
     p = render_cut_grad(palette, ids)
@@ -371,8 +372,8 @@ class EarthWallpaper(PlanetWallpaper):
     )
     inner += _earth_surface(w_slow, palette, detail)
 
-    # Differential 2x weather parallax: clouds drift 2 rev / 16 s over rotating 1x continents!
-    cw_slow = 2 * w_slow
+    # Calm clouds co-drifting smoothly over 48 s rotating continents
+    cw_slow = w_slow
     cloud_specs = (
         (-152, 48, 52, 9.2, 10.0),
         (-112, 18, 46, 7.6, -7.0),
@@ -391,8 +392,8 @@ class EarthWallpaper(PlanetWallpaper):
       inner += _cloud_comma_arc(lo, la, sp_deg, hw, cv, cw_slow, palette, detail)
 
     if detail == "full":
-      inner += _spiral_cyclone(-42, 20, 12.0, cw_slow, w_fast, palette, 0.4)
-      inner += _spiral_cyclone(138, 22, 10.5, cw_slow, w_fast, palette, 2.6)
+      inner += _spiral_cyclone(-42, 20, 12.0, cw_slow, w_slow, palette, 0.4)
+      inner += _spiral_cyclone(138, 22, 10.5, cw_slow, w_slow, palette, 2.6)
       # Crisp Rayleigh atmospheric blue limb glow
       inner += f'<circle r="{RADIUS - 2}" fill="none" stroke="{palette.ice}" stroke-width="4.5" stroke-opacity="0.68"/>'
     inner += limb_shading_svg(RADIUS, palette, ids, "limb", max_op=0.66)
@@ -481,15 +482,15 @@ class EarthWallpaper(PlanetWallpaper):
           "ffmpeg", "-v", "error", "-i", str(video_path), "-vf",
           f"crop={crop}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
       ])
-      if len(pixels) != LOOP_FRAMES * size:
-        raise ValueError(f"Expected {LOOP_FRAMES} decoded frames for {name}")
+      if len(pixels) != self.loop_frames * size:
+        raise ValueError(f"Expected {self.loop_frames} decoded frames for {name}")
 
       def change(k: int) -> float:
-        a = ((k - 1) % LOOP_FRAMES) * size
-        b = (k % LOOP_FRAMES) * size
+        a = ((k - 1) % self.loop_frames) * size
+        b = (k % self.loop_frames) * size
         return sum(abs(pixels[a + i] - pixels[b + i]) for i in range(0, size, 3)) / (size // 3)
 
-      for k in range(0, LOOP_FRAMES, FAST_FRAMES):
+      for k in range(0, self.loop_frames, self.fast_frames):
         nearby = median(change(k + j) for j in range(-5, 6) if j)
         step = change(k)
         print(f"Earth {name} RGB change at frame {k} {step:.3f}, nearby median {nearby:.3f}")

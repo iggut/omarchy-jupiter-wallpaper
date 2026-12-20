@@ -36,15 +36,15 @@ STARS = (
 
 # latitude height, half width, arc travelled per 16s loop (retrograde < 0; faster near equator!), phase, amp, wash attr
 VENUS_BELTS = [
-    (-186, 3.6, -118, 0.7, 0.42, "gold"),
-    (-160, 7.0, -150, 2.2, 0.68, "peach"),
-    (-124, 11.4, -190, 4.1, 0.94, "gold"),
-    (-82, 9.8, -218, 1.5, 1.00, "storm_rim"),
-    (-38, 14.2, -248, 3.3, 1.00, "peach"),
-    (8, 11.8, -236, 5.1, 0.96, "gold"),
-    (52, 10.2, -198, 2.6, 0.84, "peach"),
-    (94, 9.2, -166, 0.4, 0.68, "gold"),
-    (138, 7.6, -138, 3.9, 0.50, None),
+    (-186, 3.6, -88, 0.7, 0.42, "gold"),
+    (-160, 7.0, -110, 2.2, 0.68, "peach"),
+    (-124, 11.4, -138, 4.1, 0.94, "gold"),
+    (-82, 9.8, -154, 1.5, 1.00, "storm_rim"),
+    (-38, 14.2, -172, 3.3, 1.00, "peach"),
+    (8, 11.8, -164, 5.1, 0.96, "gold"),
+    (52, 10.2, -142, 2.6, 0.84, "peach"),
+    (94, 9.2, -120, 0.4, 0.68, "gold"),
+    (138, 7.6, -98, 3.9, 0.50, None),
 ]
 
 
@@ -185,10 +185,10 @@ def _polar_collar_dipole(w_slow: float, w_fast: float, cut_url: str, pal: ThemeP
       + path(pts_d(collar), col_dark, 0.54)
   )
 
-  # 2 revolving eye rolls creating the iconic Venetian S-dipole twist
+  # 2 revolving eye rolls creating the iconic Venetian S-dipole twist (180 deg / 16 s, seamless)
   rolls = (
-      (0.0 - w_fast, 24.0, 0.65, 10.0, 2.4),
-      (pi - w_fast, 24.0, 0.65, 10.0, 2.4),
+      (0.0 - 0.5 * w_slow, 24.0, 0.65, 10.0, 2.4),
+      (pi - 0.5 * w_slow, 24.0, 0.65, 10.0, 2.4),
   )
 
   def spt(t: float, r: float) -> tuple[float, float]:
@@ -217,7 +217,7 @@ def _polar_collar_dipole(w_slow: float, w_fast: float, cut_url: str, pal: ThemeP
   for arm_off, age0, sweep, r0, r1, wid, col, op in specs:
     age = (w_fast / tau + age0) % 1.0
     env = 1.0 - cos(pi * age) ** 6
-    s0 = arm_off - w_fast
+    s0 = arm_off - tau * age * 0.25
     la, lb = [], []
     for j in range(n_rib + 1):
       u = j / n_rib
@@ -229,7 +229,7 @@ def _polar_collar_dipole(w_slow: float, w_fast: float, cut_url: str, pal: ThemeP
     res += path(pts_d(la + lb[::-1]), col, op * env)
 
   for off in (0.0, pi):
-    ang = off - w_fast
+    ang = off - 0.5 * w_slow
     res += oval(f"{19.0 * cos(ang):.2f}", f"{cy + 4.5 * sin(ang):.2f}", 8.5, 2.6, pal.ejecta_core, 0.68)
   return res
 
@@ -304,15 +304,15 @@ class VenusWallpaper(PlanetWallpaper):
           "ffmpeg", "-v", "error", "-i", str(video_path), "-vf",
           f"crop={crop}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
       ])
-      if len(pixels) != LOOP_FRAMES * size:
-        raise ValueError(f"Expected {LOOP_FRAMES} decoded frames for {name}")
+      if len(pixels) != self.loop_frames * size:
+        raise ValueError(f"Expected {self.loop_frames} decoded frames for {name}")
 
       def change(k: int) -> float:
-        a = ((k - 1) % LOOP_FRAMES) * size
-        b = (k % LOOP_FRAMES) * size
+        a = ((k - 1) % self.loop_frames) * size
+        b = (k % self.loop_frames) * size
         return sum(abs(pixels[a + i] - pixels[b + i]) for i in range(0, size, 3)) / (size // 3)
 
-      for k in range(0, LOOP_FRAMES, FAST_FRAMES):
+      for k in range(0, self.loop_frames, self.fast_frames):
         nearby = median(change(k + j) for j in range(-5, 6) if j)
         step = change(k)
         print(f"Venus {name} RGB change at frame {k} {step:.3f}, nearby median {nearby:.3f}")

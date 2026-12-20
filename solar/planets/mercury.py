@@ -110,12 +110,12 @@ def _sodium_tail(w_fast: float, f_fast: float, pal: ThemePalette, ids: SvgIds) -
   coma_pulse = _q(0.86 + 0.14 * sin(w_fast))
   out.append(f'<circle cx="848" cy="616" r="142" fill="url(#{gid_coma})" fill-opacity="{coma_pulse:.3f}"/>')
 
-  # 5 interweaving sinusoidal plasma filaments with traveling Alfven waves
+  # 5 interweaving sinusoidal plasma filaments with calm Alfven waves
   filaments = (
       (0.0, 56.0, 9.0, 4.6, 0.0, 1, f"url(#{gid_outer})", 0.88),
       (-8.5, 34.0, 11.5, 6.2, 1.2, 1, f"url(#{gid_mid})", 0.72),
-      (8.0, 30.0, 10.2, 5.8, 2.5, 2, f"url(#{gid_mid})", 0.66),
-      (-2.5, 16.0, 7.6, 7.4, 3.7, 2, f"url(#{gid_core})", 0.74),
+      (8.0, 30.0, 10.2, 5.8, 2.5, 1, f"url(#{gid_mid})", 0.66),
+      (-2.5, 16.0, 7.6, 7.4, 3.7, 1, f"url(#{gid_core})", 0.74),
       (3.5, 12.0, 6.4, 8.2, 4.9, 1, pal.sun_core, 0.24),
   )
   for layer_idx, (y_off, spread, amp, freq, ph, mult, fill_url, base_op) in enumerate(filaments):
@@ -129,12 +129,12 @@ def _sodium_tail(w_fast: float, f_fast: float, pal: ThemePalette, ids: SvgIds) -
       h = (18.0 + spread * (u ** 0.68)) * (1.0 - 0.82 * (u ** 1.75))
       top.append((x, yc - h))
       bot.append((x, yc + h))
-    shimmer = _q(0.84 + 0.16 * cos(2 * w_fast + layer_idx * 1.1))
+    shimmer = _q(0.84 + 0.16 * cos(w_fast + layer_idx * 1.1))
     out.append(path(pts_d(top + bot[::-1]), fill_url, _q(base_op * shimmer)))
 
-  # 12 resonant sodium atom sparkles drifting smoothly off the nightside limb (2 cycles / 8 s)
+  # 12 resonant sodium atom sparkles drifting calmly off the nightside limb (1 cycle / 8 s)
   for k in range(12):
-    tp = (2 * f_fast / FAST_FRAMES + k / 12.0) % 1.0
+    tp = (f_fast / FAST_FRAMES + k / 12.0) % 1.0
     x = 828.0 - 186.0 * tp
     spread_k = ((k * 5) % 12) / 11.0 - 0.5
     wave = 7.2 * tp * sin(tp * 5.8 - w_fast + k * 0.62)
@@ -245,6 +245,7 @@ class MercuryWallpaper(PlanetWallpaper):
   title = "Mercury"
   status = "production"
   subtitle = "Caloris & Pantheon Fossae, Discovery Rupes scarps, ray craters & sodium tail"
+  loop_frames = 3 * LOOP_FRAMES
   axial_tilt_deg = -4.0
   stars = STARS
 
@@ -265,7 +266,7 @@ class MercuryWallpaper(PlanetWallpaper):
       anim: dict | None = None,
   ) -> str:
     ids = SvgIds(id_prefix)
-    w_slow = tau * f_slow / LOOP_FRAMES
+    w_slow = tau * f_slow / self.loop_frames
     w_fast = tau * f_fast / FAST_FRAMES
     ball_id = ids.i("ball")
     p = render_cut_grad(palette, ids)
@@ -330,15 +331,15 @@ class MercuryWallpaper(PlanetWallpaper):
           "ffmpeg", "-v", "error", "-i", str(video_path), "-vf",
           f"crop={crop}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
       ])
-      if len(pixels) != LOOP_FRAMES * size:
-        raise ValueError(f"Expected {LOOP_FRAMES} decoded frames for {name}")
+      if len(pixels) != self.loop_frames * size:
+        raise ValueError(f"Expected {self.loop_frames} decoded frames for {name}")
 
       def change(k: int) -> float:
-        a = ((k - 1) % LOOP_FRAMES) * size
-        b = (k % LOOP_FRAMES) * size
+        a = ((k - 1) % self.loop_frames) * size
+        b = (k % self.loop_frames) * size
         return sum(abs(pixels[a + i] - pixels[b + i]) for i in range(0, size, 3)) / (size // 3)
 
-      for k in range(0, LOOP_FRAMES, FAST_FRAMES):
+      for k in range(0, self.loop_frames, self.fast_frames):
         nearby = median(change(k + j) for j in range(-5, 6) if j)
         step = change(k)
         print(f"Mercury {name} RGB change at frame {k} {step:.3f}, nearby median {nearby:.3f}")

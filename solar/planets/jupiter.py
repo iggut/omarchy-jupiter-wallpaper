@@ -1,8 +1,11 @@
-"""Jupiter — production reference wallpaper matching outputs/planet.py verbatim.
+"""Jupiter — sculptural 3D gas giant with Juno polar crown, Oval BA, and 13 dark-ink moons.
 
-On Catppuccin Mocha, ``JupiterWallpaper().scene(f, load_theme("catppuccin"))``
-and ``intro_frame(k, ...)`` produce byte-for-byte identical SVG output to
-``outputs/planet.py`` and ``outputs/intro.py``.
+Preserves the exact 16 s / 8 s animation cadence, turbulent belt entrainment,
+Great Red Spot fluid dynamics, and all 13 moons while elevating the globe with
+a sunlit velvety underpainting, multi-hue mineral belt glazes, Juno equatorial
+plume festoons, north-polar cyclone crown, southern Oval BA + pearls, and an
+upper-right atmospheric scattering glow. The original untouched Catppuccin
+baseline remains archived in ``outputs/``.
 """
 
 from __future__ import annotations
@@ -15,7 +18,13 @@ import subprocess as sp
 from ..base import FAST_FRAMES, LOOP_FRAMES, RADIUS, PlanetWallpaper
 from ..svg import SvgIds, grad, group, oval, path, pts_d, strokes
 from ..surface import SurfaceMap
-from ..theme import ThemePalette
+from ..theme import ThemePalette, mix
+
+
+def _q(v: float) -> float:
+  """Quantize floats to avoid signed-zero and IEEE-754 flip jitter at loop seams."""
+  r = round(v, 8)
+  return 0.0 if abs(r) < 1e-7 else r
 
 # latitude height, half width, arc travelled per loop, phase, brush amplitude
 BELTS = [
@@ -188,6 +197,20 @@ def _current(i: int, w: float, color: str, storm_phase: float, pal: ThemePalette
   strip += [project(u, half) for u in reversed(edge)]
   result = path(pts_d(strip), color)
 
+  # Subtle multi-hue mineral glazes giving Jupiter sculptural chromatic depth
+  glaze_specs = (
+      (mix(pal.periwinkle, pal.mauve, 0.50), 0.26),
+      (pal.gold, 0.18),
+      (pal.peach, 0.24),
+      (pal.blush_bright, 0.18),
+      (pal.gold, 0.26),
+      (pal.storm_rim, 0.28),
+      (pal.peach, 0.24),
+      (pal.gold, 0.20),
+  )
+  glaze_col, glaze_op = glaze_specs[i]
+  result += path(pts_d(strip), glaze_col, glaze_op)
+
   if i == 6:
     result += _storm_wake(project, half, w, color, storm_phase, detail)
   if detail == "full":
@@ -195,6 +218,28 @@ def _current(i: int, w: float, color: str, storm_phase: float, pal: ThemePalette
       result += _curl_accents(project, accents, ph, half, w, pal)
     if i in (2, 4):
       result += _split_jet(project, travel, limb, ph, half, w, pal.ink)
+    if i == 4:
+      # Juno Equatorial Zone ammonia-ice plume crests & slate-blue hot-spot festoons
+      festoon_col = mix(pal.slate_2, pal.periwinkle, 0.42)
+      for k in range(-span, span + 1):
+        c = travel * (k + (w - ph) / tau + 0.52)
+        if abs(c) > limb + travel:
+          continue
+        fade = 0.48 + 0.52 * sin(c * 0.022 + ph)
+        fa, fb, pa, pb = [], [], [], []
+        for j in range(41):
+          t = j / 20.0 - 1.0
+          u = c + travel * 0.24 * t
+          v_f = -half * 0.42 + 2.2 * sin(3.0 * t + ph - 0.028 * c + w)
+          h_f = (1.0 - t * t) ** 1.8 * half * 0.16
+          fa.append(project(u, v_f - h_f))
+          fb.append(project(u, v_f + h_f))
+          v_p = half * 0.18 + 1.8 * cos(2.6 * t + ph + w)
+          h_p = (1.0 - t * t) ** 1.7 * half * 0.18
+          pa.append(project(u, v_p - h_p))
+          pb.append(project(u, v_p + h_p))
+        result += path(pts_d(fa + fb[::-1]), festoon_col, _q(0.24 + 0.26 * fade))
+        result += path(pts_d(pa + pb[::-1]), pal.blush_bright, _q(0.20 + 0.22 * fade))
   return result
 
 
@@ -272,17 +317,120 @@ def _split_jet(project, travel: float, limb: float, ph: float, half: float, w: f
   return result
 
 
+def _juno_polar_crown(w_slow: float, w_fast: float, pal: ThemePalette, detail: str) -> str:
+  """Juno north-polar stratospheric haze & foreshortened cyclone crown."""
+  cy = -196.0
+  n = 96 if detail == "full" else 36
+  layers = (
+      (122.0, 26.0, mix(pal.cut_shadow, pal.periwinkle, 0.38), 0.36),
+      (92.0, 19.0, mix(pal.mauve, pal.peach, 0.36), 0.30),
+      (58.0, 12.0, pal.gold, 0.22),
+  )
+  out = ""
+  for rx, ry, col, op in layers:
+    pts = []
+    for j in range(n):
+      t = tau * j / n
+      mod = 1.0 + 0.03 * cos(5 * t - w_slow)
+      pts.append((rx * mod * cos(t), cy + ry * mod * sin(t)))
+    out += path(pts_d(pts), col, op)
+  if detail == "full":
+    out += oval(0, cy, 15, 3.6, pal.ink, 0.68)
+    ribbon_specs = (
+        (0.0, 0.06, 78.0, 16.0, 2.4, pal.storm_rim, 0.54),
+        (1.05, 0.22, 68.0, 14.0, 2.2, pal.blush_bright, 0.50),
+        (2.10, 0.38, 74.0, 15.0, 2.3, pal.periwinkle, 0.48),
+        (3.15, 0.54, 66.0, 13.0, 2.1, pal.peach, 0.50),
+        (4.20, 0.70, 62.0, 12.0, 2.0, pal.blush_bright, 0.46),
+        (5.25, 0.86, 56.0, 11.0, 1.9, pal.storm_rim, 0.48),
+    )
+    for arm, age0, r0, r1, wid, col, op in ribbon_specs:
+      age = (w_fast / tau + age0) % 1.0
+      env = _q(1.0 - cos(pi * age) ** 6)
+      la, lb = [], []
+      for j in range(25):
+        u = j / 24.0
+        t = arm - tau * age * 0.25 + u * 3.1
+        r = r0 + (r1 - r0) * u
+        h = wid * env * (sin(pi * u) ** 0.92)
+        la.append(((r - h) * cos(t), cy + 0.21 * (r - h) * sin(t)))
+        lb.append(((r + h) * cos(t), cy + 0.21 * (r + h) * sin(t)))
+      out += path(pts_d(la + lb[::-1]), col, _q(op * env))
+  return out
+
+
+def _southern_ovals(w_slow: float, w_fast: float, cut_url: str, pal: ThemePalette, detail: str) -> str:
+  """Southern temperate Oval BA (Red Spot Jr.) and String-of-Pearls anticyclones."""
+  cx = -64.0 + 1.6 * sin(w_fast + 1.2)
+  cy = 104.0 + 0.4 * cos(2 * w_fast)
+  n = 64 if detail == "full" else 24
+  collar_pts = []
+  dome_pts = []
+  for j in range(n):
+    t = tau * j / n
+    wob = 1.0 + 0.045 * sin(3 * t + w_slow) + 0.025 * cos(5 * t - w_fast)
+    collar_pts.append((cx + 24.0 * wob * cos(t), cy + 10.5 * wob * sin(t)))
+    dome_pts.append((cx + 18.5 * wob * cos(t), cy + 8.0 * wob * sin(t)))
+  out = (
+      oval(f"{cx - 1.5:.2f}", f"{cy + 2.2:.2f}", 28, 12.5, pal.ink, 0.38)
+      + path(pts_d(collar_pts), cut_url, 0.72)
+      + path(pts_d(collar_pts), pal.blush_bright, 0.34)
+      + path(pts_d(dome_pts), mix(pal.storm_rim, pal.peach, 0.45), 0.92)
+  )
+  if detail == "full":
+    ba_ribbons = (
+        (0.2, 0.12, 16.5, 4.8, 1.8, pal.storm_fringe_warm, 0.78),
+        (1.9, 0.36, 15.0, 4.2, 1.6, pal.gold, 0.80),
+        (3.5, 0.62, 13.8, 3.6, 1.5, pal.ejecta_core, 0.82),
+        (5.0, 0.84, 12.6, 3.2, 1.4, pal.storm_shade, 0.62),
+    )
+    for arm, age0, r0, r1, wid, col, op in ba_ribbons:
+      age = (w_fast / tau + age0) % 1.0
+      env = _q(1.0 - cos(pi * age) ** 6)
+      la, lb = [], []
+      for j in range(25):
+        u = j / 24.0
+        t = arm - tau * age * 0.25 + u * 3.4
+        r = r0 + (r1 - r0) * u
+        h = wid * env * (sin(pi * u) ** 0.88)
+        la.append((cx + (r - h) * cos(t), cy + 0.43 * (r - h) * sin(t)))
+        lb.append((cx + (r + h) * cos(t), cy + 0.43 * (r + h) * sin(t)))
+      out += path(pts_d(la + lb[::-1]), col, _q(op * env))
+    hl, hr = [], []
+    for j in range(17):
+      u = j / 16.0
+      t = -1.65 + 1.55 * u
+      h = 1.25 * (sin(pi * u) ** 1.1)
+      hl.append((cx + (17.8 + h) * cos(t), cy + (7.7 + h * 0.43) * sin(t)))
+      hr.append((cx + (17.8 - h) * cos(t), cy + (7.7 - h * 0.43) * sin(t)))
+    out += path(pts_d(hl + hr[::-1]), pal.ejecta_core, 0.78)
+
+  # String of Pearls white anticyclonic ovals
+  for px, py, rx, ry, col in (
+      (-126.0 + 1.2 * cos(w_fast), 116.0, 11.5, 5.0, pal.frost),
+      (16.0 + 1.2 * sin(w_fast + 2.4), 122.0, 10.5, 4.6, pal.blush_bright),
+  ):
+    out += (
+        oval(f"{px - 0.8:.2f}", f"{py + 1.5:.2f}", f"{rx + 2.0:.2f}", f"{ry + 1.1:.2f}", pal.ink, 0.34)
+        + oval(f"{px:.2f}", f"{py:.2f}", f"{rx:.2f}", f"{ry:.2f}", col, 0.86)
+        + oval(f"{px + 0.8:.2f}", f"{py - 0.5:.2f}", f"{rx * 0.48:.2f}", f"{ry * 0.46:.2f}", pal.gold, 0.52)
+    )
+  return out
+
+
 def _atmosphere(w: float, color: str, storm_phase: float, pal: ThemePalette, ids: SvgIds, detail: str) -> str:
   d = pal.ink
   bands = "".join(_current(i, w, color, storm_phase, pal, detail) for i in range(len(BELTS)))
+  extras = _juno_polar_crown(w, storm_phase, pal, detail) + _southern_ovals(w, storm_phase, color, pal, detail)
   limb_id = ids.i("limb")
   return (
       bands
+      + extras
       + f'<radialGradient id="{limb_id}" gradientUnits="userSpaceOnUse" '
       f'cx="0" cy="0" fx="84" fy="-90" r="{RADIUS}">'
-      f'<stop offset=".34" stop-color="{d}" stop-opacity="0"/>'
-      f'<stop offset=".82" stop-color="{d}" stop-opacity=".10"/>'
-      f'<stop offset="1" stop-color="{d}" stop-opacity=".67"/>'
+      f'<stop offset=".32" stop-color="{d}" stop-opacity="0"/>'
+      f'<stop offset=".80" stop-color="{d}" stop-opacity=".14"/>'
+      f'<stop offset="1" stop-color="{d}" stop-opacity=".72"/>'
       "</radialGradient>"
       + oval(0, 0, RADIUS, RADIUS, f"url(#{limb_id})")
   )
@@ -883,8 +1031,19 @@ class JupiterWallpaper(PlanetWallpaper):
     if include_cut:
       p += grad(cut_id, palette.sky_start, palette.sky_end, 'gradientUnits="userSpaceOnUse" x1="-362" y1="44" x2="345" y2="-477"')
     c_url = f"url(#{cut_id})"
+    jbase_id = ids.i("jbase")
+    jbase_hi = mix(mix(palette.ink, palette.mauve, 0.32), palette.ridge_dark, 0.26)
+    jbase_mid = mix(palette.ink, palette.cut_shadow, 0.18)
     inner = f'<clipPath id="{ball_id}"><circle r="{RADIUS}"/></clipPath><g clip-path="url(#{ball_id})">'
     inner += oval(0, 0, RADIUS + 3, RADIUS + 3, palette.ink)
+    inner += (
+        f'<radialGradient id="{jbase_id}" gradientUnits="userSpaceOnUse" cx="74" cy="-86" r="252">'
+        f'<stop offset="0" stop-color="{jbase_hi}" stop-opacity=".80"/>'
+        f'<stop offset=".62" stop-color="{jbase_mid}" stop-opacity=".90"/>'
+        f'<stop offset="1" stop-color="{palette.ink}"/>'
+        "</radialGradient>"
+        + oval(0, 0, RADIUS, RADIUS, ids.url("jbase"))
+    )
     inner += _atmosphere(tau * f_slow / LOOP_FRAMES, c_url, w, palette, ids, detail)
 
     storm_sc = 1 if anim is None else anim["storm"]
@@ -918,10 +1077,28 @@ class JupiterWallpaper(PlanetWallpaper):
       st += f'<g clip-path="url(#{grs_id})">{arms_svg}<rect x="10" y="10" width="112" height="68" fill="url(#{grsshade_id})"/></g>'
       st += f'<g clip-path="url(#{grs_id})"><path transform="{ef}" d="{bd}" fill="none" stroke="url(#{grsrim_id})" stroke-width="3"/></g>'
       sx, sy = storm_drift(w)
+      inner += oval(f"{64 + sx:.2f}", f"{47 + sy:.2f}", 66, 35, palette.ink, 0.36)
       st_tr = f"translate({sx:.3f} {sy:.3f}) translate(66 44) rotate(33.7) scale(.934 1) rotate(-33.7) translate(-66 -44)"
       if anim is not None:
         st_tr += f" translate(66 44) scale({storm_sc:.4f}) translate(-66 -44)"
       inner += group(st_tr, st)
+
+    jglow_id = ids.i("jglow")
+    inner += (
+        f'<radialGradient id="{jglow_id}" gradientUnits="userSpaceOnUse" cx="82" cy="-108" r="246">'
+        f'<stop offset="0" stop-color="{palette.sun_core}" stop-opacity=".24"/>'
+        f'<stop offset=".52" stop-color="{palette.peach}" stop-opacity=".09"/>'
+        f'<stop offset="1" stop-color="{palette.peach}" stop-opacity="0"/>'
+        "</radialGradient>"
+        + oval(0, 0, RADIUS, RADIUS, ids.url("jglow"))
+    )
+    if detail == "full":
+      rim_op = _q(0.42 + 0.10 * sin(w))
+      inner += group(
+          "rotate(-24)",
+          f'<circle r="{RADIUS - 2}" fill="none" stroke="{palette.blush_bright}" stroke-width="3.8" '
+          f'stroke-dasharray="280 1200" stroke-dashoffset="-140" stroke-linecap="round" stroke-opacity="{rim_op:.3f}"/>',
+      )
 
     return p + inner + "</g>"
 

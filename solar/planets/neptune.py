@@ -33,14 +33,14 @@ GDS_CY = -18.0
 
 # latitude height, half width, arc travelled per 16s loop, phase, amplitude, wash attr
 NEPTUNE_BELTS = [
-    (-182, 3.6, 152, 0.5, 0.45, "periwinkle"),
-    (-150, 7.8, 198, 2.2, 0.78, "blue"),
-    (-108, 12.2, 232, 4.1, 1.00, "ice"),
-    (-62, 9.8, 214, 1.3, 0.90, "blue"),
-    (-14, 13.8, 246, 3.6, 1.00, "periwinkle"),
-    (36, 10.6, 206, 5.2, 0.88, "blue"),
-    (86, 8.8, 182, 2.4, 0.68, "ice"),
-    (136, 6.4, 160, 0.9, 0.48, None),
+    (-182, 3.6, 116, 0.5, 0.45, "periwinkle"),
+    (-150, 7.8, 148, 2.2, 0.78, "blue"),
+    (-108, 12.2, 174, 4.1, 1.00, "ice"),
+    (-62, 9.8, 160, 1.3, 0.90, "blue"),
+    (-14, 13.8, 186, 3.6, 1.00, "periwinkle"),
+    (36, 10.6, 156, 5.2, 0.88, "blue"),
+    (86, 8.8, 138, 2.4, 0.68, "ice"),
+    (136, 6.4, 120, 0.9, 0.48, None),
 ]
 
 # 5 Neptunian moons: Triton (hero + plume), Proteus (boxy Pharos), Nereid, Larissa, Galatea
@@ -274,7 +274,7 @@ def _gds_collar(w_fast: float, pal: ThemePalette, ids: SvgIds, detail: str) -> t
   return edge, ink
 
 
-def _great_dark_spot(w_fast: float, pal: ThemePalette, ids: SvgIds, detail: str) -> str:
+def _great_dark_spot(w_slow: float, w_fast: float, pal: ThemePalette, ids: SvgIds, detail: str) -> str:
   """Full Jupiter-GRS-architecture Great Dark Spot with feathery cirrus ribbons."""
   sx, sy = _gds_drift(w_fast)
   cx, cy = GDS_CX + sx, GDS_CY + sy
@@ -344,25 +344,25 @@ def _great_dark_spot(w_fast: float, pal: ThemePalette, ids: SvgIds, detail: str)
   # 12 interlocking staggered-lifetime tapered cobalt/ice/periwinkle/frost spiral ribbons
   swirls = ""
   specs = (
-      (0.3, 0.08, 4.0, 44, 22, 3.6, pal.slate_1, 0.86, 1.0),
-      (2.4, 0.24, 3.6, 42, 16, 4.2, pal.blue, 0.78, 1.0),
-      (4.5, 0.40, 3.2, 41, 22, 3.2, pal.slate_3, 0.86, 1.0),
-      (1.4, 0.56, 4.4, 37, 10, 3.0, pal.ice, 0.80, 1.0),
-      (3.7, 0.72, 3.8, 36, 12, 3.0, pal.periwinkle, 0.88, 1.0),
-      (5.2, 0.88, 3.0, 34, 15, 2.4, pal.ice, 0.86, 1.0),
-      (0.9, 0.16, 3.4, 29, 9, 2.2, pal.frost, 0.82, 1.0),
-      (2.9, 0.48, 3.8, 31, 8, 2.5, pal.blue, 0.76, 1.0),
-      (4.9, 0.64, 3.3, 27, 7, 2.1, pal.slate_2, 0.84, 1.0),
+      (0.3, 0.08, 4.0, 44, 22, 3.6, pal.slate_1, 0.86, 0.25),
+      (2.4, 0.24, 3.6, 42, 16, 4.2, pal.blue, 0.78, 0.25),
+      (4.5, 0.40, 3.2, 41, 22, 3.2, pal.slate_3, 0.86, 0.25),
+      (1.4, 0.56, 4.4, 37, 10, 3.0, pal.ice, 0.80, 1 / 3),
+      (3.7, 0.72, 3.8, 36, 12, 3.0, pal.periwinkle, 0.88, 1 / 3),
+      (5.2, 0.88, 3.0, 34, 15, 2.4, pal.ice, 0.86, 1 / 3),
+      (0.9, 0.16, 3.4, 29, 9, 2.2, pal.frost, 0.82, 1 / 3),
+      (2.9, 0.48, 3.8, 31, 8, 2.5, pal.blue, 0.76, 1 / 3),
+      (4.9, 0.64, 3.3, 27, 7, 2.1, pal.slate_2, 0.84, 1 / 3),
   )
   for launch, age0, sweep, r0, r1, width, tint, alpha, rate in specs:
     age = (w_fast / tau + age0) % 1.0
     strength = 1.0 - cos(pi * age) ** 6
     start = launch - tau * age * rate
     swirls += ribbon(start, sweep, r0, r1, width * strength, tint, alpha * strength, launch)
-  # Core counter-rotating eye ribbons (luminous inner cobalt/frost vortex depth)
-  swirls += ribbon(-w_fast + 0.4, 7.6, 22.0, 2.2, 2.6, pal.slate_2, 0.92, 1.4)
-  swirls += ribbon(-w_fast + 2.6, 6.4, 18.0, 2.6, 2.0, pal.periwinkle, 0.92, 0.5)
-  swirls += ribbon(-w_fast + 4.2, 4.4, 11.5, 1.2, 1.6, pal.frost, 0.92, 2.1)
+  # Core counter-rotating eye ribbons (calm 24 s inner cobalt/frost vortex depth)
+  swirls += ribbon(-w_slow + 0.4, 7.6, 22.0, 2.2, 2.6, pal.slate_2, 0.92, 1.4)
+  swirls += ribbon(-w_slow + 2.6, 6.4, 18.0, 2.6, 2.0, pal.periwinkle, 0.92, 0.5)
+  swirls += ribbon(-w_slow + 4.2, 4.4, 11.5, 1.2, 1.6, pal.frost, 0.92, 2.1)
 
   # Subtle fishtail eddy wake streaming westward behind the Great Dark Spot
   wake_svg = ""
@@ -371,7 +371,7 @@ def _great_dark_spot(w_fast: float, pal: ThemePalette, ids: SvgIds, detail: str)
     for j in range(36):
       u = j / 35.0
       wx = -36.0 - 92.0 * u
-      wy = 3.2 * sin(u * 8.0 - 2 * w_fast) - 4.0 * (u ** 1.2)
+      wy = 3.2 * sin(u * 8.0 - w_fast) - 4.0 * (u ** 1.2)
       hh = 7.4 * (sin(pi * u) ** 1.15) * (0.85 + 0.15 * cos(u * 6.0 - w_fast))
       wt.append((wx, wy - hh))
       wb.append((wx, wy + hh))
@@ -418,8 +418,8 @@ def _great_dark_spot(w_fast: float, pal: ThemePalette, ids: SvgIds, detail: str)
 def _scooter_and_ds2(w_slow: float, w_fast: float, pal: ThemePalette, detail: str) -> str:
   if detail != "full":
     return ""
-  # The Scooter: sculpted bright methane teardrop with wispy shear wake (2 rev / 16 s)
-  sx = ((240.0 + 480.0 * ((2 * w_slow) / tau)) % 480.0) - 240.0
+  # The Scooter: sculpted bright methane teardrop with wispy shear wake (1 rev / 24 s)
+  sx = ((240.0 + 480.0 * (w_slow / tau)) % 480.0) - 240.0
   s_fade = max(0.0, 1.0 - (abs(sx) / 212.0) ** 2.4)
   out = ""
   if s_fade > 0.04:
@@ -450,7 +450,7 @@ def _scooter_and_ds2(w_slow: float, w_fast: float, pal: ThemePalette, detail: st
   la, lb = [], []
   for j in range(25):
     u = j / 24.0
-    t = -w_fast + u * 4.4
+    t = -w_slow + u * 4.4
     r = 19.0 * (1.0 - 0.62 * u)
     hh = 1.8 * sin(pi * u) ** 0.85
     la.append((dx + (r - hh) * cos(t), dy + 0.44 * (r - hh) * sin(t)))
@@ -521,7 +521,7 @@ def _adams_ring_arcs(front: bool, w_slow: float, w_fast: float, pal: ThemePalett
 
 def _triton_plume(f: float, w: float, pal: ThemePalette, ids: SvgIds) -> str:
   """Io/Enceladus-grade dark nitrogen geyser shearing downwind into an icy banner."""
-  b3 = 3 * w
+  b2 = 2 * w
   sway = 0.0 if abs(sin(2 * w)) < 1e-9 else 0.58 * sin(2 * w)
   pback = ids.i("tplume_back")
   phaze = ids.i("tplume_haze")
@@ -543,7 +543,7 @@ def _triton_plume(f: float, w: float, pal: ThemePalette, ids: SvgIds) -> str:
       f'<stop offset="1" stop-color="{pal.frost}" stop-opacity="0"/>'
       "</linearGradient>"
   )
-  sx, sy = 0.90 + 0.14 * sin(b3 - 0.5), 0.84 + 0.22 * sin(b3)
+  sx, sy = 0.90 + 0.14 * sin(b2 - 0.5), 0.84 + 0.22 * sin(b2)
   banner = (
       path("M-3.0 1.4 C-2.8 -4.8 -1.0 -8.2 4.2 -8.4 C8.2 -8.5 9.6 -6.2 8.2 -4.8 C4.6 -5.0 2.0 -2.6 1.8 1.4 Z", f"url(#{phaze})")
       + path(
@@ -559,7 +559,7 @@ def _triton_plume(f: float, w: float, pal: ThemePalette, ids: SvgIds) -> str:
   )
   waves = ""
   for k in range(3):
-    tp = (3 * f / FAST_FRAMES + k / 3.0) % 1.0
+    tp = (2 * f / FAST_FRAMES + k / 3.0) % 1.0
     wy = -0.8 - 6.8 * tp**0.78
     wx = 3.8 * tp * tp + sway * tp
     rw = 0.9 + 3.2 * tp**1.1
@@ -573,7 +573,7 @@ def _triton_plume(f: float, w: float, pal: ThemePalette, ids: SvgIds) -> str:
     )
   pg += group(f"scale({sx:.3f} {sy:.3f})", banner) + waves
   for k in range(9):
-    tp = (3 * f / FAST_FRAMES + k / 9.0) % 1.0
+    tp = (2 * f / FAST_FRAMES + k / 9.0) % 1.0
     px = -0.4 + 9.4 * tp + sway * tp
     py = -8.4 * (tp ** 0.72) + 1.4 * tp * tp
     pr = 0.72 * (1.0 - 0.46 * tp)
@@ -651,8 +651,8 @@ def _render_moon(idx: int, spec, w_fast: float, f_fast: float, pal: ThemePalette
   s = path(cd, pal.ink)
   terrain = _neptune_moon_map(name, rot, pal)
   if name == "triton":
-    b3 = 3 * w_fast
-    vg = 0.85 + 0.25 * sin(b3 + 0.3)
+    b2 = 2 * w_fast
+    vg = 0.85 + 0.25 * sin(b2 + 0.3)
     terrain += group(
         "rotate(-46) translate(0 -22.5)",
         oval(0, 0.45, f"{2.4 * vg:.2f}", f"{0.95 * vg:.2f}", pal.ice, 0.90)
@@ -704,6 +704,7 @@ class NeptuneWallpaper(PlanetWallpaper):
   title = "Neptune"
   status = "production"
   subtitle = "Supersonic cobalt jets, GRS-grade Great Dark Spot, Scooter & Triton plume"
+  loop_frames = 3 * FAST_FRAMES
   axial_tilt_deg = -16.0
   companion_count = len(MOONS)
   companion_order = INTRO_ORDER
@@ -726,7 +727,7 @@ class NeptuneWallpaper(PlanetWallpaper):
       anim: dict | None = None,
   ) -> str:
     ids = SvgIds(id_prefix)
-    w_slow = tau * f_slow / LOOP_FRAMES
+    w_slow = tau * f_slow / self.loop_frames
     w_fast = tau * f_fast / FAST_FRAMES
     ball_id = ids.i("ball")
     p = render_cut_grad(palette, ids)
@@ -745,7 +746,7 @@ class NeptuneWallpaper(PlanetWallpaper):
         + oval(0, 0, RADIUS, RADIUS, ids.url("nhaze"))
     )
     inner += "".join(_neptune_current(i, w_slow, w_fast, c_url, palette, detail) for i in range(len(NEPTUNE_BELTS)))
-    inner += _great_dark_spot(w_fast, palette, ids, detail)
+    inner += _great_dark_spot(w_slow, w_fast, palette, ids, detail)
     inner += _scooter_and_ds2(w_slow, w_fast, palette, detail)
     inner += limb_shading_svg(RADIUS, palette, ids, "limb", max_op=0.68)
     inner += "</g>"
@@ -773,15 +774,15 @@ class NeptuneWallpaper(PlanetWallpaper):
           "ffmpeg", "-v", "error", "-i", str(video_path), "-vf",
           f"crop={crop}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
       ])
-      if len(pixels) != LOOP_FRAMES * size:
-        raise ValueError(f"Expected {LOOP_FRAMES} decoded frames for {name}")
+      if len(pixels) != self.loop_frames * size:
+        raise ValueError(f"Expected {self.loop_frames} decoded frames for {name}")
 
       def change(k: int) -> float:
-        a = ((k - 1) % LOOP_FRAMES) * size
-        b = (k % LOOP_FRAMES) * size
+        a = ((k - 1) % self.loop_frames) * size
+        b = (k % self.loop_frames) * size
         return sum(abs(pixels[a + i] - pixels[b + i]) for i in range(0, size, 3)) / (size // 3)
 
-      for k in range(0, LOOP_FRAMES, FAST_FRAMES):
+      for k in range(0, self.loop_frames, self.fast_frames):
         nearby = median(change(k + j) for j in range(-5, 6) if j)
         step = change(k)
         print(f"Neptune {name} RGB change at frame {k} {step:.3f}, nearby median {nearby:.3f}")

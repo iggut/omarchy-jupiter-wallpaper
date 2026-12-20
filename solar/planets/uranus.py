@@ -36,14 +36,14 @@ SOLO_SCALE = 0.90
 
 # latitude height, half width, arc travelled per 16s loop, phase, amplitude, wash attr
 URANUS_BELTS = [
-    (-176, 5.2, 134, 0.4, 0.34, "frost"),
-    (-142, 9.6, 160, 1.9, 0.48, "ice"),
-    (-98, 13.6, 186, 3.3, 0.60, "mint"),
-    (-52, 11.4, 174, 0.9, 0.56, "frost"),
-    (-4, 14.8, 198, 4.6, 0.64, "ice"),
-    (46, 12.2, 168, 2.2, 0.52, "mint"),
-    (96, 10.6, 152, 5.1, 0.44, "frost"),
-    (142, 7.8, 138, 1.2, 0.32, None),
+    (-176, 5.2, 96, 0.4, 0.34, "frost"),
+    (-142, 9.6, 116, 1.9, 0.48, "ice"),
+    (-98, 13.6, 136, 3.3, 0.60, "mint"),
+    (-52, 11.4, 128, 0.9, 0.56, "frost"),
+    (-4, 14.8, 146, 4.6, 0.64, "ice"),
+    (46, 12.2, 124, 2.2, 0.52, "mint"),
+    (96, 10.6, 112, 5.1, 0.44, "frost"),
+    (142, 7.8, 98, 1.2, 0.32, None),
 ]
 
 # 7 Uranian moons: 5 major (Titania, Oberon, Ariel, Umbriel, Miranda) + 2 minor (Puck, Cordelia)
@@ -144,9 +144,9 @@ def _vertical_ring(
     parts.append(ring_arc(298, 1.85, pal.cut_highlight, 0.66))
     parts.append(ring_arc(304, 1.0, pal.catchlight, 0.52))
 
-    # 3 gliding luminous ice-shimmer arcs orbiting along the eccentric Epsilon ring (1 rev / 16 s)
+    # 3 gliding luminous ice-shimmer arcs orbiting along the eccentric Epsilon ring (1-slot / 24 s)
     for k in range(3):
-      az0 = (tau * k / 3.0 + w_slow) % tau
+      az0 = (tau * k / 3.0 + w_slow / 3.0) % tau
       span = 0.68
       segs = []
       for s_idx in range(20):
@@ -183,7 +183,7 @@ def _vertical_ring(
           (1.62, 0.46, 302, 2.6), (2.14, 0.44, 301, 2.2), (2.56, 0.38, 278, 2.1),
       )
       for idx, (ang0, sweep, r, gr) in enumerate(glint_tracks):
-        tp = (2 * (w_fast / tau) + idx / 6.0) % 1.0
+        tp = (w_slow / tau + idx / 6.0) % 1.0
         ang = ang0 + sweep * tp
         w_e = 6.5 * (0.5 - 0.5 * cos(ang - pi)) * (1.0 if r > 290 else 0.0)
         rr = r + w_e * 0.35
@@ -344,7 +344,7 @@ def _berg_storm_and_hood(w_slow: float, w_fast: float, pal: ThemePalette, detail
       la, lb = [], []
       for j in range(30):
         u = j / 29.0
-        t = arm - w_fast + u * 3.4
+        t = arm - tau * age * 0.22 + u * 3.4
         r = r0 + (r1 - r0) * u
         h = wid * env * sin(pi * u) ** 1.05
         la.append(((r - h) * cos(t), cy + 0.34 * (r - h) * sin(t)))
@@ -379,7 +379,7 @@ def _berg_storm_and_hood(w_slow: float, w_fast: float, pal: ThemePalette, detail
         for j in range(29):
           u_t = j / 28.0
           uu = cx_u - s_len * (1.0 - u_t) + 18.0 * u_t
-          vv = v_off + 2.4 * sin(u_t * 5.0 - w_fast + ph)
+          vv = v_off + 2.4 * sin(u_t * 5.0 - w_slow + ph)
           hh = h_max * (sin(pi * u_t) ** 1.15)
           st.append(bproj(uu, vv - hh))
           sb.append(bproj(uu, vv + hh))
@@ -527,6 +527,7 @@ class UranusWallpaper(PlanetWallpaper):
   title = "Uranus"
   status = "production"
   subtitle = "98° sideways ice giant, eccentric Epsilon ring & 7 dark-ink moons"
+  loop_frames = 3 * FAST_FRAMES
   axial_tilt_deg = 0.0
   companion_count = len(MOONS)
   companion_order = INTRO_ORDER
@@ -557,7 +558,7 @@ class UranusWallpaper(PlanetWallpaper):
       anim: dict | None = None,
   ) -> str:
     ids = SvgIds(id_prefix)
-    w_slow = tau * f_slow / LOOP_FRAMES
+    w_slow = tau * f_slow / self.loop_frames
     w_fast = tau * f_fast / FAST_FRAMES
     ball_id = ids.i("ball")
     ring_scale = 1.0 if anim is None else anim.get("rings", 1.0)
@@ -640,15 +641,15 @@ class UranusWallpaper(PlanetWallpaper):
           "ffmpeg", "-v", "error", "-i", str(video_path), "-vf",
           f"crop={crop}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
       ])
-      if len(pixels) != LOOP_FRAMES * size:
-        raise ValueError(f"Expected {LOOP_FRAMES} decoded frames for {name}")
+      if len(pixels) != self.loop_frames * size:
+        raise ValueError(f"Expected {self.loop_frames} decoded frames for {name}")
 
       def change(k: int) -> float:
-        a = ((k - 1) % LOOP_FRAMES) * size
-        b = (k % LOOP_FRAMES) * size
+        a = ((k - 1) % self.loop_frames) * size
+        b = (k % self.loop_frames) * size
         return sum(abs(pixels[a + i] - pixels[b + i]) for i in range(0, size, 3)) / (size // 3)
 
-      for k in range(0, LOOP_FRAMES, FAST_FRAMES):
+      for k in range(0, self.loop_frames, self.fast_frames):
         nearby = median(change(k + j) for j in range(-5, 6) if j)
         step = change(k)
         print(f"Uranus {name} RGB change at frame {k} {step:.3f}, nearby median {nearby:.3f}")

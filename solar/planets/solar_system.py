@@ -49,7 +49,7 @@ ORRERY_SPECS = (
     (EarthWallpaper(), 308.0, 29.0, 2, 232.0),
     (MarsWallpaper(), 384.0, 23.0, 1, 342.0),
     (JupiterWallpaper(), 520.0, 54.0, 1, 204.0),
-    (SaturnWallpaper(), 640.0, 44.0, 1, 34.0),
+    (SaturnWallpaper(), 640.0, 49.0, 1, 34.0),
     (UranusWallpaper(), 738.0, 32.0, 1, 162.0),
     (NeptuneWallpaper(), 820.0, 31.0, 1, 86.0),
 )
@@ -282,7 +282,7 @@ def _asteroids_svg(front: bool, w_slow: float, palette: ThemePalette, stage_scal
   return "".join(parts)
 
 
-def _paper_sun_svg(f_fast: float, palette: ThemePalette, ids: SvgIds, scale: float = 1.0) -> str:
+def _paper_sun_svg(f_fast: float, palette: ThemePalette, ids: SvgIds, scale: float = 1.0, w_slow: float = 0.0) -> str:
   if scale <= 0:
     return ""
   w_fast = tau * f_fast / FAST_FRAMES
@@ -347,7 +347,7 @@ def _paper_sun_svg(f_fast: float, palette: ThemePalette, ids: SvgIds, scale: flo
     age0 = k / 8.0
     age = (w_fast / tau + age0) % 1.0
     life = _q(1.0 - (cos(pi * age) ** 6))
-    arm = tau * k / 8.0 + 0.35 * sin(w_fast + k * 0.8)
+    arm = tau * k / 8.0 - tau * age * 0.25 + 0.18 * sin(w_fast + k * 0.8)
     r0 = 58.0 - 16.0 * age
     r1 = 10.0 + 8.0 * (1.0 - age)
     wid = (4.2 + 2.2 * (k % 2)) * (0.45 + 0.55 * life)
@@ -390,7 +390,7 @@ def _paper_sun_svg(f_fast: float, palette: ThemePalette, ids: SvgIds, scale: flo
 
   swirl_a = f'<clipPath id="{sun_clip}"><circle r="{SUN_RADIUS - 1}"/></clipPath>' + (
       f'<g clip-path="url(#{sun_clip})">'
-      + group(f"rotate({(w_fast * 180.0 / pi):.2f})", granulation)
+      + group(f"rotate({(w_slow * 180.0 / pi):.2f})", granulation)
       + ribbons
       + "</g>"
   )
@@ -430,7 +430,7 @@ def _render_planet_standee(
 ) -> tuple[float, str, str]:
   """Return (wz_depth, ground_shadow_svg, standee_svg) for painter's sorting."""
   w_fast = tau * f_fast / FAST_FRAMES
-  w_slow = tau * f_slow / LOOP_FRAMES
+  w_slow = tau * f_slow / SolarSystemWallpaper.loop_frames
   pop = 1.0 if anim is None else anim["planets"][idx]
   if pop <= 0:
     return 0.0, "", ""
@@ -512,7 +512,7 @@ def _render_planet_standee(
     )
 
   if planet.slug == "earth":
-    ma = w_fast + 0.65
+    ma = 2.0 * w_slow + 0.65
     mx, my = (RADIUS + 94.0) * cos(ma), 42.0 * sin(ma)
     m_svg = _mini_pin(mx, my, 27.0, palette.frost, palette.slate_2, palette.catchlight)
     if sin(ma) < 0:
@@ -525,7 +525,7 @@ def _render_planet_standee(
         (0.4, RADIUS + 76.0, 38.0, 22.0, palette.gold, palette.lava, palette.peach),
         (3.4, RADIUS + 114.0, 52.0, 20.0, palette.ice, palette.rust, palette.frost),
     ):
-      ma = w_fast + phase_m
+      ma = 2.0 * w_slow + phase_m
       mx, my = rx_m * cos(ma), ry_m * sin(ma)
       m_svg = _mini_pin(mx, my, mr, c1, c2, c3)
       if sin(ma) < 0:
@@ -533,9 +533,9 @@ def _render_planet_standee(
       else:
         mini_front += m_svg
   elif planet.slug == "saturn":
-    # Titan (golden-peach haze pin) orbiting outside Saturn's rings
-    ma = w_fast + 2.1
-    mx, my = (RADIUS + 266.0) * cos(ma), 96.0 * sin(ma)
+    # Titan (golden-peach haze pin) orbiting outside Saturn's compact 392 rings
+    ma = 2.0 * w_slow + 2.1
+    mx, my = (RADIUS + 218.0) * cos(ma), 82.0 * sin(ma)
     m_svg = (
         f'<circle cx="{mx:.2f}" cy="{my:.2f}" r="42" fill="{palette.peach}" fill-opacity="0.28"/>'
         + _mini_pin(mx, my, 24.0, palette.peach, palette.ridge_dark, palette.gold)
@@ -560,6 +560,7 @@ class SolarSystemWallpaper(PlanetWallpaper):
   title = "Solar System"
   status = "production"
   subtitle = "Full-screen fake-3D Paper Mario diorama combining all 8 solo planets"
+  loop_frames = 3 * LOOP_FRAMES
   axial_tilt_deg = ROLL_DEG
   stars = ()
   companion_count = 0
@@ -574,7 +575,7 @@ class SolarSystemWallpaper(PlanetWallpaper):
       id_prefix: str = "",
       anim: dict | None = None,
   ) -> str:
-    return _paper_sun_svg(f_fast, palette, SvgIds(id_prefix))
+    return _paper_sun_svg(f_fast, palette, SvgIds(id_prefix), w_slow=tau * f_slow / self.loop_frames)
 
   def draw_frame(
       self,
@@ -585,7 +586,7 @@ class SolarSystemWallpaper(PlanetWallpaper):
   ) -> bytes:
     ids = SvgIds("ss_")
     w_fast = tau * f_fast / FAST_FRAMES
-    w_slow = tau * f_slow / LOOP_FRAMES
+    w_slow = tau * f_slow / self.loop_frames
     curtains = 1.0 if anim is None else anim["curtains"]
     stage_sc = 1.0 if anim is None else anim["stage"]
     sun_sc = 1.0 if anim is None else anim["sun"]
@@ -621,7 +622,7 @@ class SolarSystemWallpaper(PlanetWallpaper):
     s += "".join(node for _, _, node in back_items)
 
     # Central multi-layered Paper Mario Sun
-    s += _paper_sun_svg(f_fast, palette, ids, scale=sun_sc)
+    s += _paper_sun_svg(f_fast, palette, ids, scale=sun_sc, w_slow=w_slow)
 
     # Front orbital tracks, comet trails & asteroids (in front of Sun)
     s += _orbit_tracks_svg(True, palette, stage_sc)
@@ -644,15 +645,15 @@ class SolarSystemWallpaper(PlanetWallpaper):
           "ffmpeg", "-v", "error", "-i", str(video_path), "-vf",
           f"crop={crop}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
       ])
-      if len(pixels) != LOOP_FRAMES * size:
-        raise ValueError(f"Expected {LOOP_FRAMES} decoded frames for {name}")
+      if len(pixels) != self.loop_frames * size:
+        raise ValueError(f"Expected {self.loop_frames} decoded frames for {name}")
 
       def change(k: int) -> float:
-        a = ((k - 1) % LOOP_FRAMES) * size
-        b = (k % LOOP_FRAMES) * size
+        a = ((k - 1) % self.loop_frames) * size
+        b = (k % self.loop_frames) * size
         return sum(abs(pixels[a + i] - pixels[b + i]) for i in range(0, size, 3)) / (size // 3)
 
-      for k in range(0, LOOP_FRAMES, FAST_FRAMES):
+      for k in range(0, self.loop_frames, self.fast_frames):
         nearby = median(change(k + j) for j in range(-5, 6) if j)
         step = change(k)
         print(f"SolarSystem {name} RGB change at frame {k} {step:.3f}, nearby median {nearby:.3f}")

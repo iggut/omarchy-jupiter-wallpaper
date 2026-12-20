@@ -244,8 +244,8 @@ def _mars_surface(w_slow: float, pal: ThemePalette, detail: str) -> str:
 
 
 def _martian_dust_plumes(w_slow: float, pal: ThemePalette, detail: str) -> str:
-  """Differential 2x drifting golden-ochre Martian dust fronts & shimmering twilight cirrus."""
-  dw_slow = 2.0 * w_slow  # 2 rev / 16 s differential jet-stream drift over 1x rocky globe
+  """Calm drifting golden-ochre Martian dust fronts & shimmering twilight cirrus."""
+  dw_slow = w_slow  # 1 rev / 48 s matching Mars's unhurried rotation
   m = SphereSurface(dw_slow, radius=RADIUS, ink=pal.ink, ejecta_core=pal.ejecta_core, axial_pitch_deg=16.0)
   plumes = (
       (-152, 24, 64, 12.5, 11.0, "peach", 0.30),
@@ -293,6 +293,7 @@ class MarsWallpaper(PlanetWallpaper):
   title = "Mars"
   status = "production"
   subtitle = "3D Valles Marineris, Olympus Mons, rotating polar spiral & Phobos/Deimos"
+  loop_frames = 3 * LOOP_FRAMES
   axial_tilt_deg = -14.0
   companion_count = len(MOONS)
   companion_order = (0, 1)
@@ -315,7 +316,7 @@ class MarsWallpaper(PlanetWallpaper):
       anim: dict | None = None,
   ) -> str:
     ids = SvgIds(id_prefix)
-    w_slow = tau * f_slow / LOOP_FRAMES
+    w_slow = tau * f_slow / self.loop_frames
     w_fast = tau * f_fast / FAST_FRAMES
     ball_id = ids.i("ball")
     p = render_cut_grad(palette, ids)
@@ -409,15 +410,15 @@ class MarsWallpaper(PlanetWallpaper):
           "ffmpeg", "-v", "error", "-i", str(video_path), "-vf",
           f"crop={crop}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
       ])
-      if len(pixels) != LOOP_FRAMES * size:
-        raise ValueError(f"Expected {LOOP_FRAMES} decoded frames for {name}")
+      if len(pixels) != self.loop_frames * size:
+        raise ValueError(f"Expected {self.loop_frames} decoded frames for {name}")
 
       def change(k: int) -> float:
-        a = ((k - 1) % LOOP_FRAMES) * size
-        b = (k % LOOP_FRAMES) * size
+        a = ((k - 1) % self.loop_frames) * size
+        b = (k % self.loop_frames) * size
         return sum(abs(pixels[a + i] - pixels[b + i]) for i in range(0, size, 3)) / (size // 3)
 
-      for k in range(0, LOOP_FRAMES, FAST_FRAMES):
+      for k in range(0, self.loop_frames, self.fast_frames):
         nearby = median(change(k + j) for j in range(-5, 6) if j)
         step = change(k)
         print(f"Mars {name} RGB change at frame {k} {step:.3f}, nearby median {nearby:.3f}")

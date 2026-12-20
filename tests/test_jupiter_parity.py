@@ -1,43 +1,45 @@
 from __future__ import annotations
 
-import sys
+import re
 import unittest
 from pathlib import Path
 
+from solar.base import FAST_FRAMES, INTRO_FRAMES
 from solar.encode import rasterize_svg
 from solar.planets.jupiter import JupiterWallpaper
 from solar.theme import list_themes, load_theme
+from solar.verify import verify_wallpaper
 
-OUTPUTS_DIR = Path(__file__).resolve().parent.parent / "outputs"
+JUPITER_PY = Path(__file__).resolve().parent.parent / "solar" / "planets" / "jupiter.py"
 
 
-class JupiterParityTests(unittest.TestCase):
+class JupiterTests(unittest.TestCase):
   @classmethod
   def setUpClass(cls) -> None:
-    sys.path.insert(0, str(OUTPUTS_DIR))
-    import intro as orig_intro
-    import planet as orig_planet
-
-    cls.orig_planet = orig_planet
-    cls.orig_intro = orig_intro
     cls.jupiter = JupiterWallpaper()
     cls.catppuccin = load_theme("catppuccin")
 
-  def test_scene_byte_identical_to_outputs_planet_py(self) -> None:
-    for frame in (0, 96, 192):
-      with self.subTest(frame=frame):
-        self.assertEqual(
-            self.jupiter.scene(frame, self.catppuccin),
-            self.orig_planet.scene(frame),
-        )
+  def test_verification_gates_and_dual_clock(self) -> None:
+    res = verify_wallpaper(self.jupiter, self.catppuccin, raster_width=320)
+    self.assertTrue(res["unique_ids"])
+    self.assertTrue(res["unwrapped_loop"])
+    self.assertTrue(res["dual_clock"])
+    self.assertTrue(res["intro_handoff"])
+    self.assertEqual(
+        self.jupiter.intro_frame(INTRO_FRAMES - 1, self.catppuccin),
+        self.jupiter.scene(0, self.catppuccin),
+    )
+    self.assertNotEqual(
+        self.jupiter.scene(0, self.catppuccin),
+        self.jupiter.scene(FAST_FRAMES, self.catppuccin),
+    )
 
-  def test_intro_byte_identical_to_outputs_intro_py(self) -> None:
-    for k in (0, 80, 164):
-      with self.subTest(frame=k):
-        self.assertEqual(
-            self.jupiter.intro_frame(k, self.catppuccin),
-            self.orig_intro.frame(k),
-        )
+  def test_sculptural_layers_and_no_hardcoded_hex(self) -> None:
+    svg_text = self.jupiter.scene(0, self.catppuccin).decode("utf-8")
+    self.assertIn('id="jbase"', svg_text)
+    self.assertIn('id="jglow"', svg_text)
+    src = JUPITER_PY.read_text(encoding="utf-8")
+    self.assertIsNone(re.search(r"#[0-9a-fA-F]{6}", src))
 
   def test_themed_renders_succeed_and_differ(self) -> None:
     available = set(list_themes())
