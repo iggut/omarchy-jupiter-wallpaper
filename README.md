@@ -75,7 +75,7 @@ The optional `theme-set` hook rebuilds wallpapers when you switch themes and pri
 
 ## Arch package
 
-Download `PKGBUILD` and `omarchy-solar-wallpapers.install` from the [GitHub release](https://github.com/iggut/omarchy-jupiter-wallpaper/releases/latest) into the same directory, then run `makepkg -si` there. The recipe verifies the tagged source archive and packages the renderer, CLI, and theme hook. Use `omarchy-solar` in place of `./bin/omarchy-solar` in the examples above. To enable the packaged hook, run:
+Download `PKGBUILD`, `omarchy-solar-wallpapers.install`, and `omarchy-solar-wallpapers-0.1.0.tar.gz` from the [GitHub release](https://github.com/iggut/omarchy-jupiter-wallpaper/releases/latest) into the same directory, then run `makepkg -si` there. The recipe verifies the tagged source archive and packages the renderer, CLI, and theme hook. Use `omarchy-solar` in place of `./bin/omarchy-solar` in the examples above. To enable the packaged hook, run:
 
 ```bash
 omarchy hook install theme-set /usr/share/omarchy-solar-wallpapers/hooks/50-solar-wallpapers

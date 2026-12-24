@@ -14,8 +14,7 @@ optdepends=(
 makedepends=('python-build' 'python-installer' 'python-setuptools' 'python-wheel')
 install=omarchy-solar-wallpapers.install
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-# Pin the release tarball SHA-256 checksum when tagging v0.1.0.
-sha256sums=('SKIP')
+sha256sums=('a6bd137d68fabf82797405704b4fca97d8b72bfd40d46ccd1b1674d99573bea8')
 
 _srcroot() {
   if [[ -d "$srcdir/omarchy-jupiter-wallpaper-$pkgver" ]]; then
