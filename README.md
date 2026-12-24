@@ -1,17 +1,41 @@
 # Omarchy Solar System Wallpapers
 
-Eight planet portraits and one animated Solar System, drawn as layered cutouts with hand-painted textures. Each wallpaper adapts to your Omarchy theme and renders a 3840 × 2160 still, a seamless loop, and a short intro.
+Eight planet portraits and a Solar System in motion. Layered cutouts, textured cloud belts, and sweeping stardust take their colors from your Omarchy theme.
+
+[**Download v0.1.0**](https://github.com/iggut/omarchy-jupiter-wallpaper/releases/tag/v0.1.0) · [Quick start](#quick-start-on-omarchy) · [Gallery](#gallery) · [Theme setup](docs/THEMING.md)
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/previews/solar-system-catppuccin.png">
   <img src="docs/previews/solar-system-catppuccin.webp" alt="Eight planets orbit a glowing Sun through pink and lavender stardust." width="100%">
 </picture>
 
-*Solar System in Catppuccin Mocha. The web preview plays the full 96-second orbit at 8 fps. [Open the still image](docs/previews/solar-system-catppuccin.png).*
+*Catppuccin Mocha · Full 96-second orbit at 8 fps for the web · [View still](docs/previews/solar-system-catppuccin.png)*
+
+Each wallpaper renders a **3840 × 2160** lossless WebP still, a seamless **24 fps** MP4 loop, and a **5.5-second** intro.
+
+## Quick start on Omarchy
+
+Install Python 3.12 or later, `rsvg-convert` (Arch package `librsvg`), and FFmpeg. The renderer uses Python’s standard library. Omarchy’s `owe` plays the loops and intros. For the release package, see [Arch package](#arch-package).
+
+```bash
+git clone https://github.com/iggut/omarchy-jupiter-wallpaper.git
+cd omarchy-jupiter-wallpaper
+
+# Render and activate the Solar System in your current theme.
+./bin/omarchy-solar build 9-solar-system --theme current --encoder auto
+./bin/omarchy-solar install 9-solar-system --theme current --set
+owe refresh
+```
+
+Use a target from the collection table to build another wallpaper, or use `all` in both commands to add the entire collection to Omarchy’s background picker. Omit `--set` to install without selecting a wallpaper. Add `--still-only` to the build for a static preview or `--dry-run` to the install to see which files will be copied.
+
+Builds default to `${XDG_CACHE_HOME:-~/.cache}/omarchy/solar-wallpapers/<theme>/`. Each full build contains a lossless WebP still, `loops/<target>.mp4`, and `intros/<target>.mp4`. Installation copies these into `${XDG_CONFIG_HOME:-~/.config}/omarchy/backgrounds/<theme>/`. Set a custom build path with `--out-dir` and pass the same path to install with `--src-dir`.
+
+The default encoder is `libx264`. Use `--encoder auto` to try VA-API H.264 on supported hardware with a fallback to `libx264`.
 
 ## Gallery
 
-Both galleries follow the collection order below, left to right and top to bottom.
+The same nine scenes in a dark and a light theme. Read each grid left to right, top to bottom, in [collection order](#collection).
 
 ### Catppuccin Mocha
 
@@ -20,6 +44,8 @@ Both galleries follow the collection order below, left to right and top to botto
 ### Catppuccin Latte
 
 ![The same nine wallpapers in the light Catppuccin Latte palette](docs/previews/collection-latte.png)
+
+#### Jupiter and Saturn up close
 
 | Jupiter | Saturn |
 | --- | --- |
@@ -41,26 +67,6 @@ Both galleries follow the collection order below, left to right and top to botto
 
 The 24 fps loops layer slower planet motion over an 8-second cycle for details such as moon blinks and star twinkles. In the Solar System scene, Mercury completes two orbits per loop and each other planet completes one. Luna, Io, Europa, and Titan orbit every 24 seconds. The Sun and asteroid belt each repeat every 48 seconds. The 30 fps intro lasts 5.5 seconds and ends on the opening scene.
 
-## Quick start on Omarchy
-
-Install Python 3.12 or later, `rsvg-convert` (Arch package `librsvg`), and FFmpeg. The renderer uses Python’s standard library. Omarchy’s `owe` handles animated playback.
-
-```bash
-git clone https://github.com/iggut/omarchy-jupiter-wallpaper.git
-cd omarchy-jupiter-wallpaper
-
-# Render and activate the Solar System in your current theme.
-./bin/omarchy-solar build 9-solar-system --theme current --encoder auto
-./bin/omarchy-solar install 9-solar-system --theme current --set
-owe refresh
-```
-
-Use a target from the collection table to build another wallpaper, or use `all` in both commands to add the entire collection to Omarchy’s background picker. Omit `--set` to install without selecting a wallpaper. Add `--still-only` to the build for a static preview or `--dry-run` to the install to see which files will be copied.
-
-Builds default to `${XDG_CACHE_HOME:-~/.cache}/omarchy/solar-wallpapers/<theme>/`. Each full build contains a lossless WebP still, `loops/<target>.mp4`, and `intros/<target>.mp4`. Installation copies these into `${XDG_CONFIG_HOME:-~/.config}/omarchy/backgrounds/<theme>/`. Set a custom build path with `--out-dir` and pass the same path to install with `--src-dir`.
-
-The default encoder is `libx264`. Use `--encoder auto` to try VA-API H.264 on supported hardware with a fallback to `libx264`.
-
 ## Preview and change themes
 
 ```bash
@@ -75,7 +81,13 @@ The optional `theme-set` hook rebuilds wallpapers when you switch themes and pri
 
 ## Arch package
 
-Download `PKGBUILD`, `omarchy-solar-wallpapers.install`, and `omarchy-solar-wallpapers-0.1.0.tar.gz` from the [GitHub release](https://github.com/iggut/omarchy-jupiter-wallpaper/releases/latest) into the same directory, then run `makepkg -si` there. The recipe verifies the tagged source archive and packages the renderer, CLI, and theme hook. Use `omarchy-solar` in place of `./bin/omarchy-solar` in the examples above. To enable the packaged hook, run:
+Save these three release files in the same directory and run `makepkg -si` there.
+
+- [PKGBUILD](https://github.com/iggut/omarchy-jupiter-wallpaper/releases/download/v0.1.0/PKGBUILD)
+- [Install script](https://github.com/iggut/omarchy-jupiter-wallpaper/releases/download/v0.1.0/omarchy-solar-wallpapers.install)
+- [Source archive](https://github.com/iggut/omarchy-jupiter-wallpaper/releases/download/v0.1.0/omarchy-solar-wallpapers-0.1.0.tar.gz)
+
+The recipe verifies the source archive’s SHA-256 before building. After installation, use `omarchy-solar` in place of `./bin/omarchy-solar`. To enable the packaged hook, run this command.
 
 ```bash
 omarchy hook install theme-set /usr/share/omarchy-solar-wallpapers/hooks/50-solar-wallpapers
