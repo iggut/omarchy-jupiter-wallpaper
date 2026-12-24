@@ -3,7 +3,7 @@
 Features (matching Jupiter's flat-cutout + dry-brush standard):
 - Iconic ~98-degree sideways axial tilt (``rotate(82)``) with clean
   back-ring -> globe -> front-ring split (plus matching
-  ``render_paper_backing()`` for the Paper Mario 3D Solar System).
+  ``render_paper_backing()`` for the Solar System scene).
 - 8 serene, silky sideways ``url(#cut)`` atmospheric bands with gentle laminar
   shear rolls, misty cyan/mint/frost tonal washes, dry-brush wisps, a swirling
   layered north-polar methane hood, a sculpted Berg methane vortex cloud with

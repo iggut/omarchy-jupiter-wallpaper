@@ -1,18 +1,23 @@
 # Omarchy Solar System Wallpapers
 
-Procedural, **Omarchy-themable** 4K Solar System animated wallpapers, lossless stills, and start intros crafted in a flat-cutout + dry-brush visual language.
+Eight planet portraits and one view of the whole Solar System. Each wallpaper picks up the colors of your Omarchy theme and comes with a 4K still, a seamless loop, and a short intro.
 
-![Omarchy Solar System Wallpapers — Catppuccin Mocha](docs/previews/collection-catppuccin.png)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/previews/solar-system-catppuccin.png">
+  <img src="docs/previews/solar-system-catppuccin.webp" alt="Eight planets orbit a glowing Sun through sweeping bands of pink and lavender stardust." width="100%">
+</picture>
+
+*Solar System in Catppuccin Mocha · 48 seconds at normal speed · [View still](docs/previews/solar-system-catppuccin.png)*
 
 ## Highlights
 
-- **Pure-stdlib 4K SVG pipeline:** Zero pip dependencies — generates crisp 3840×2160 lossless WebP stills, seamless 24 fps H.264 loops, and 30 fps 5.5 s start intros via `rsvg-convert` and `ffmpeg`.
-- **Dynamic Omarchy theming:** Every fill, stop, glaze, and stroke resolves from your active Omarchy `colors.toml` across dark, light, and monochrome themes — zero hardcoded hex literals in `solar/planets/*.py`.
-- **Calm, hypnotic dual-clock motion:** Every wallpaper is paced to Jupiter's unhurried feel with per-planet seamless loop durations (`16 s` gas giants, `24 s` ice giants, `48 s` rocky globes & Solar System diorama) over a shared `8 s` fast clock for moons, plumes, eyes, and stars.
-- **Playable via `owe`:** Ships with lossless frame-0 stills, matching MP4 loops, and one-shot start intros ready for Omarchy's animated wallpaper engine.
-- **Auto-retheme on theme switch:** Includes a non-blocking `theme-set` hook that prioritizes the active solar wallpaper first and rebuilds the rest in the background.
+- **4K artwork** rendered from procedural SVG using Python’s standard library, `rsvg-convert`, and FFmpeg.
+- **Adaptive colors** drawn from your Omarchy `colors.toml`, including light and monochrome themes.
+- **Slow, continuous motion** with loops of 16, 24, or 48 seconds at 24 fps. Look closely for Io’s plume and the moons blinking.
+- **Omarchy playback** via `owe`, with a lossless WebP still and a 5.5-second intro for each wallpaper.
+- **Automatic updates** via an optional `theme-set` hook that renders the active wallpaper first.
 
-## Collection (All 9 Production-Ready)
+## Collection
 
 | # | Stem | Loop | Companions | Signature Features |
 |---|------|------|------------|--------------------|
@@ -24,19 +29,19 @@ Procedural, **Omarchy-themable** 4K Solar System animated wallpapers, lossless s
 | 6 | `6-saturn` | 16 s | 5 major + 4 minor | Monumental oblate globe (`SOLO_SCALE=0.88`) matching Jupiter's poster weight, polar hexagon (1 facet/16 s), Dragon Storm & wake, C/B/Cassini+Huygens/A/Encke/Keeler/braided-F rings with Keplerian shimmer arcs & diamond glints |
 | 7 | `7-uranus` | 24 s | 5 major + 2 minor | 98° sideways axial tilt, 8 calm misty cyan/mint cutout bands, soft JWST-inspired polar cyclone cap, sheared Berg oval eddy, vertical ring shadow & eccentric Epsilon ring with ice-shimmer arcs & diamond glints |
 | 8 | `8-neptune` | 24 s | 5 moons (Triton plume) | 8 calm cobalt/periwinkle/ice jets with cirrus shadow relief, 12-ribbon Great Dark Spot & collar-hugging cirrus, Scooter (1 rev/24 s), Dark Spot 2 & continuously orbiting 4-arc Adams ring |
-| 9 | `9-solar-system` | 48 s | Composes 1–8 | Full-screen fake-3D Paper Mario diorama (no medallion), nebula stage wings, hanging stars, 3D orbital grooves with gliding comet trails, asteroid belt, cut-paper Sun with curling prominence loops & convection vortex, plus die-cut standees & mini moons |
+| 9 | `9-solar-system` | 48 s | Luna, Io, Europa, Titan | All eight planets, curling solar flares, a drifting asteroid belt and two sweeping arms of stardust |
 
 ## Visual Gallery
 
-### Full-Screen Paper Mario Solar System Diorama (`9-solar-system`)
+### Catppuccin Mocha
 
-![Full-screen fake-3D Paper Mario Solar System diorama — Catppuccin Mocha](docs/previews/solar-system-catppuccin.png)
+![The eight planet portraits and the full Solar System in Catppuccin Mocha](docs/previews/collection-catppuccin.png)
 
-### Adaptive Light Theme (`catppuccin-latte`)
+### Catppuccin Latte
 
 ![Omarchy Solar System Wallpapers — Catppuccin Latte](docs/previews/collection-latte.png)
 
-### Close-Up Craft: 3D Jupiter & Monumental Saturn
+### Jupiter and Saturn up close
 
 | 3D Jupiter (`5-jupiter`) | Monumental Saturn (`6-saturn`) |
 |--------------------------|--------------------------------|
@@ -98,8 +103,8 @@ You can also inspect hook instructions anytime via `./bin/omarchy-solar hook-inf
 
 | Clock | Duration | Frames | What Rides On It |
 |-------|----------|--------|------------------|
-| Fast (`fast_frames`) | 8 s | 192 @ 24 fps | Moon orbits/blinks, geyser plumes, eye drifts, twinkling stars, GRS/polar ripple timing |
-| Slow (`loop_frames`) | 16 s / 24 s / 48 s | 384 / 576 / 1152 @ 24 fps | Gas giant belts (`16 s`), ice giant belts/rings (`24 s`), rocky globes & Solar System diorama orbits (`48 s`) |
+| Fast (`fast_frames`) | 8 s | 192 @ 24 fps | Moon blinks, geyser plumes, eye drifts, twinkling stars, GRS/polar ripple timing |
+| Slow (`loop_frames`) | 16 s / 24 s / 48 s | 384 / 576 / 1152 @ 24 fps | Gas giant belts (`16 s`), ice giant belts, rings and the four moons in the group scene (`24 s`), rocky globes & Solar System orbits (`48 s`) |
 | Intro (`INTRO_FRAMES`) | 5.5 s | 165 @ 30 fps | One-shot start animation landing **byte-for-byte** on `scene(0)` |
 
 Every `loop_frames` value is an exact integer multiple of `fast_frames = 192`, and `9-solar-system`'s `1152`-frame cycle divides evenly across all embedded planets. `solar/verify.py` tests unwrapped frame continuity at every 192-frame boundary.

@@ -69,7 +69,7 @@ class PlanetWallpaper(ABC):
     return ""
 
   def render_paper_backing(self, border_px: float = 18.0) -> str:
-    """Return unstyled SVG geometry outlining the planet (and rings) for die-cut paper standees."""
+    """Return unstyled SVG geometry outlining the planet (and rings) for the Solar System silhouette."""
     return f'<circle r="{RADIUS + border_px:.2f}"/>'
 
   def render_stars(

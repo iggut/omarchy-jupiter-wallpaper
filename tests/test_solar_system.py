@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import re
 import unittest
+from itertools import combinations
+from math import hypot, tau
 
 from solar.base import FAST_FRAMES, INTRO_FRAMES
 from solar.encode import rasterize_svg
-from solar.planets.solar_system import SolarSystemWallpaper
+from solar.planets.solar_system import ORRERY_SPECS, SolarSystemWallpaper, planet_position
+from solar.svg import CANVAS_H, CANVAS_W
 from solar.theme import list_themes, load_theme
 from solar.verify import check_unique_svg_ids, verify_wallpaper
 
@@ -28,6 +32,25 @@ class SolarSystemTests(unittest.TestCase):
     text = svg.decode("utf-8")
     for idx in range(1, 9):
       self.assertIn(f'id="p{idx}_cut"', text)
+
+  def test_moon_portraits_resolve_their_own_gradients_and_clips(self) -> None:
+    svg = self.ss.scene(0, self.catppuccin).decode()
+    ids = set(re.findall(r'\bid="([^"]+)"', svg))
+    references = set(re.findall(r'url\(#([^)]+)\)', svg))
+    self.assertFalse(references - ids)
+    # Luna, Io, Europa and Titan each have a separate set of eye gradients.
+    for prefix in ("p3_m0", "p5_m3", "p5_m2", "p6_m0"):
+      self.assertIn(f"{prefix}_eye_gal", references)
+
+  def test_planets_stay_in_frame_and_clear_of_each_other(self) -> None:
+    for frame in range(self.ss.loop_frames):
+      phase = tau * frame / self.ss.loop_frames
+      bodies = [planet_position(i, phase) for i in range(len(ORRERY_SPECS))]
+      for x, y, r, _ in bodies:
+        self.assertGreater(min(x, CANVAS_W - x, y, CANVAS_H - y), r, frame)
+      # Transits across the Sun are intentional. Planet globes stay distinct.
+      for (x, y, r, _), (u, v, s, _) in combinations(bodies, 2):
+        self.assertGreater(hypot(x - u, y - v), r + s, frame)
 
   def test_unwrapped_loop_dual_clock_and_intro_handoff(self) -> None:
     res = verify_wallpaper(self.ss, self.catppuccin)

@@ -42,15 +42,15 @@ def default_intro_params(k: int, n_companions: int, order: list[int], n_stars: i
 
 
 def orrery_intro_params(k: int, n_planets: int = 8, n_stars: int = 14) -> dict:
-  """165-frame paper-theater pop-up intro for the full-screen 3D Solar System diorama."""
-  curtains = back_out(k / 28.0, 1.2)
+  """Reveal the stardust, orbits, Sun, planets and stars over 165 frames."""
+  dust = back_out(k / 28.0, 1.2)
   stage = spring((k - 8) / 30.0)
   sun = max(0.0, back_out((k - 20) / 26.0, 2.0))
   planets = [max(0.0, back_out((k - (36.0 + 5.5 * i)) / 18.0, 2.3)) for i in range(n_planets)]
   star_step = 42.0 / max(1, n_stars)
   stars = [max(0.0, back_out((k - (86.0 + star_step * i)) / 14.0, 2.8)) for i in range(n_stars)]
   return {
-      "curtains": curtains,
+      "dust": dust,
       "stage": stage,
       "sun": sun,
       "planets": planets,

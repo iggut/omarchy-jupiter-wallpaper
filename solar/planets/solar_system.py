@@ -1,556 +1,413 @@
-"""Full-screen fake-3D Paper Mario Solar System diorama composing all 8 solo planets.
-
-No circular medallion: uses the full 1920x1080 (4K 3840x2160) widescreen stage
-with true perspective projection, stacked cut-paper nebula stage wings, hanging
-paper-theater stars, inlaid perspective orbital grooves, a 3D asteroid belt, a
-multi-layered cut-paper Sun, and die-cut paper standees for all 8 planets built
-directly from their solo ``render_body()`` and ``render_paper_backing()`` art.
-"""
+"""An inclined orrery framed by two sweeping arms of stardust."""
 
 from __future__ import annotations
 
-from math import atan2, cos, pi, radians, sin, tau
-from pathlib import Path
-from statistics import median
 import subprocess as sp
+from functools import lru_cache
+from math import atan2, cos, degrees, pi, radians, sin, tau
+from pathlib import Path
+from random import Random
+from statistics import median
 
 from ..base import FAST_FRAMES, LOOP_FRAMES, RADIUS, PlanetWallpaper
 from ..intro import orrery_intro_params
-from ..svg import CANVAS_H, CANVAS_W, OUT_H, OUT_W, SvgIds, group, oval, path, pts_d
+from ..svg import (
+    CANVAS_H, CANVAS_W, OUT_H, OUT_W, SvgIds, contour, grad, group, oval, path, pts_d,
+    render_shared_defs, render_star,
+)
 from ..theme import ThemePalette, mix
-from .earth import EarthWallpaper
-
-
-def _q(v: float) -> float:
-  """Quantize floats to avoid signed-zero and IEEE-754 flip jitter at loop seams."""
-  r = round(v, 8)
-  return 0.0 if abs(r) < 1e-7 else r
-from .jupiter import JupiterWallpaper
+from . import earth, jupiter, saturn
 from .mars import MarsWallpaper
 from .mercury import MercuryWallpaper
 from .neptune import NeptuneWallpaper
-from .saturn import SaturnWallpaper
 from .uranus import UranusWallpaper
 from .venus import VenusWallpaper
 
-# Perspective 3D diorama camera
-CX, CY = 960.0, 500.0
-CAM_Z = 2800.0
-FOCAL = 2800.0
-TILT_Y = 0.34
-ROLL_DEG = -4.5
-_ROLL_RAD = radians(ROLL_DEG)
-_CS_R, _SN_R = cos(_ROLL_RAD), sin(_ROLL_RAD)
+# Tilt the orbital plane up towards the right. The optical centre sits above
+# the frame centre to leave room for the larger, near side of each orbit.
+CX, CY = 960, 503
+CAM_Z = 5500
+TILT_Y = 0.415
+ROLL_DEG = -16
+_CS_R, _SN_R = cos(radians(ROLL_DEG)), sin(radians(ROLL_DEG))
+SUN_RADIUS = 111
+ASTEROID_R = 481
 
-# (planet instance, orbit_radius_3d, body_radius_px, orbits_per_16s, initial_phase_deg)
+# Planet, orbit radius, apparent globe radius, turns per 48 s, opening longitude.
 ORRERY_SPECS = (
-    (MercuryWallpaper(), 160.0, 18.0, 3, 18.0),
-    (VenusWallpaper(), 230.0, 25.0, 2, 152.0),
-    (EarthWallpaper(), 308.0, 29.0, 2, 232.0),
-    (MarsWallpaper(), 384.0, 23.0, 1, 342.0),
-    (JupiterWallpaper(), 520.0, 54.0, 1, 204.0),
-    (SaturnWallpaper(), 640.0, 49.0, 1, 34.0),
-    (UranusWallpaper(), 738.0, 32.0, 1, 162.0),
-    (NeptuneWallpaper(), 820.0, 31.0, 1, 86.0),
+    (MercuryWallpaper(), 177, 24, 2, 179),
+    (VenusWallpaper(), 262, 36, 1, 5),
+    (earth.EarthWallpaper(), 347, 44, 1, 206),
+    (MarsWallpaper(), 425, 32, 1, 293),
+    (jupiter.JupiterWallpaper(), 542, 96, 1, 155),
+    (saturn.SaturnWallpaper(), 652, 78, 1, 350),
+    (UranusWallpaper(), 752, 52, 1, 258),
+    (NeptuneWallpaper(), 835, 53, 1, 66),
 )
 
-ASTEROID_R = 448.0
-ASTEROID_COUNT = 56
-SUN_RADIUS = 72.0
-
-# (x, y, radius, thread_hanging, points_6)
-PAPER_STARS = (
-    (118, 142, 13.0, True, False),
-    (264, 210, 9.0, True, True),
-    (412, 118, 11.0, True, False),
-    (594, 152, 8.0, False, True),
-    (776, 92, 10.0, True, False),
-    (1152, 84, 11.5, True, True),
-    (1346, 134, 9.0, False, False),
-    (1524, 108, 12.5, True, False),
-    (1692, 178, 10.0, True, True),
-    (1814, 124, 8.5, False, False),
-    (164, 876, 9.5, False, True),
-    (362, 954, 11.0, False, False),
-    (1568, 948, 10.5, False, False),
-    (1762, 864, 9.0, False, True),
+STARS = (
+    (166, 562, 6), (278, 448, 14), (314, 402, 4), (432, 322, 5),
+    (598, 220, 10), (644, 249, 4), (810, 146, 5), (1144, 96, 6),
+    (1726, 149, 9), (1765, 180, 4), (1809, 548, 6), (1640, 717, 12),
+    (1683, 686, 4), (1450, 792, 6), (1338, 900, 9), (1296, 882, 4),
+    (1094, 961, 4), (732, 982, 7), (247, 967, 5), (176, 938, 11),
+    (606, 608, 7), (629, 593, 3), (740, 695, 5), (849, 341, 5),
+    (1156, 376, 6), (1288, 285, 7), (1310, 280, 3), (1352, 404, 4),
 )
 
 
 def project_3d(wx: float, wy: float, wz: float) -> tuple[float, float, float]:
-  """Project world (x, y-up, z-toward-camera) into screen coordinates + perspective scale."""
-  persp = FOCAL / (CAM_Z - wz)
-  px = wx * persp
-  py = (wz * TILT_Y - wy) * persp
-  rx = px * _CS_R - py * _SN_R
-  ry = px * _SN_R + py * _CS_R
-  return CX + rx, CY + ry, persp
+  """Project world (x, y-up, z-toward-camera) into screen coordinates and scale."""
+  scale = CAM_Z / (CAM_Z - wz)
+  x, y = wx * scale, (wz * TILT_Y - wy) * scale
+  return CX + x * _CS_R - y * _SN_R, CY + x * _SN_R + y * _CS_R, scale
 
 
-def _star_path(is_hex: bool) -> str:
-  if is_hex:
-    pts = []
-    for k in range(12):
-      t = tau * k / 12.0 - pi / 2.0
-      r = 1.15 if k % 2 == 0 else 0.44
-      pts.append((r * cos(t), r * sin(t)))
-    return pts_d(pts)
-  return "M0 -1.35 Q.16 -.16 1.1 0 Q.16 .16 0 1.35 Q-.16 .16 -1.1 0 Q-.16 -.16 0 -1.35Z"
+def _wind(knots: list[tuple[float, float, float]], color: str, opacity: float, seed: float) -> str:
+  """Lay a split brush along a backbone of hand-placed (x, y, width) knots."""
+  banks = [([], []) for _ in range(3)]
+  line = contour(knots, steps=34)
+  for j, (x, y, width) in enumerate(line):
+    u = j / (len(line)-1)
+    a, b = line[max(0, j-1)], line[min(len(line)-1, j+1)]
+    theta = atan2(b[1]-a[1], b[0]-a[0])
+    dx, dy = -sin(theta), cos(theta)
+    t = seed + 29*u
+    for k, (upper, lower) in enumerate(banks):
+      for bank, side in ((upper, 1), (lower, -1)):
+        n = (side, 1.16 + side*.046, -1.05 - .14*sin(7*u) + side*.024)[k]
+        v = width * n
+        v += min(9, abs(width)*.29) * (
+            .39*sin(t + n) + .32*sin(1.77*t - n) + .12*sin(5*t+n) + .06*cos(11*t)
+        )
+        # Shear each soft fold in the direction of the stroke.
+        run = min(abs(width), 15) * (.7*cos(t + n) + .43*sin(1.75*t + n) + .16*cos(4*t))
+        bank.append((x + v*dx + run*dy, y + v*dy - run*dx))
+  return "".join(path(pts_d(a + b[::-1]), color, opacity * fade)
+                 for (a, b), fade in zip(banks, (1, .74, .67)))
 
 
-def _diorama_backdrop(palette: ThemePalette, ids: SvgIds, curtains: float = 1.0) -> str:
-  is_light = palette.mode == "light"
-  sky_id = ids.i("bg_sky")
-  glow_c = mix(palette.sky_start, palette.void, 0.72 if not is_light else 0.45)
-  edge_c = palette.void
-  mid_c = mix(palette.sky_end, palette.void, 0.84 if not is_light else 0.62)
-
-  defs = (
-      f'<radialGradient id="{sky_id}" gradientUnits="userSpaceOnUse" cx="{CX}" cy="{CY}" r="1180">'
-      f'<stop offset="0" stop-color="{mid_c}"/>'
-      f'<stop offset=".48" stop-color="{glow_c}"/>'
-      f'<stop offset="1" stop-color="{edge_c}"/>'
-      "</radialGradient>"
+@lru_cache(maxsize=4)
+def _stardust(p: ThemePalette, prefix: str, reveal: float) -> str:
+  """Two arcs of windblown dust framing a cutout of the solo planets' sky."""
+  bg = f'<rect width="{CANVAS_W}" height="{CANVAS_H}" fill="{p.void}"/>'
+  if reveal <= 0:
+    return bg
+  ids = SvgIds(prefix)
+  sky = ids.url("wash")
+  defs = grad(ids.i("wash"), p.sky_start, p.sky_end,
+              'gradientUnits="userSpaceOnUse" x1="-580" y1="235" x2="520" y2="-290"')
+  ink = p.void
+  art = (
+      _wind([(-804, -5, 0), (-688, -121, 16), (-433, -213, 39), (-78, -258, 30),
+             (390, -238, 22), (679, -147, 31), (785, -23, 17), (717, 121, 0)], sky, .21, .1)
+      + _wind([(720, -176, 0), (839, 23, 15), (735, 169, 9), (492, 288, 0)], sky, .15, 2)
+      + _wind([(816, 13, 0), (710, 130, 8), (571, 190, 28), (226, 274, 55),
+               (-187, 306, 19), (-569, 258, 29), (-764, 163, 16), (-842, 16, 0)], sky, .24, .8)
+      + _wind([(-810, 98, 0), (-635, 243, 8), (-349, 327, 20), (0, 353, 5), (330, 316, 0)], sky, .13, 2)
+      + _wind([(-574, -160, 0), (-727, -14, 23), (-688, 109, 35), (-424, 172, 39),
+               (-28, 268, 0)], sky, .22, 4)
+      + _wind([(-609, -98, 0), (-66, -157, 94), (373, -175, 60), (574, -145, 50),
+               (717, -60, 26), (695, 39, 0)], sky, .32, 3)
+      + _wind([(-658, 56, 0), (-545, 27, 34), (-340, -35, 86), (-101, -29, 134),
+               (264, -82, 101), (526, -93, 79), (666, -76, 31), (713, -16, 0)], sky, .94, 4)
+      + _wind([(-531, -48, 0), (-616, 57, 42), (-545, 126, 65), (-311, 133, 76), (57, 67, 101),
+               (329, 30, 72), (553, 5, 29), (653, -47, 0)], sky, .88, .4)
+      + _wind([(-634, 118, 0), (-391, 220, 30), (-146, 205, 20), (277, 94, 0)], sky, .48, 3)
+      + _wind([(-710, -41, 0), (-375, -156, 7), (23, -218, 17), (477, -191, 0)], sky, .49, 5)
+      + _wind([(-648, 65, 0), (-565, 65, 11), (-362, 29, 14), (-215, -56, 0)], ink, .43, 1)
+      + _wind([(100, 128, 0), (271, 99, 14), (446, 30, 21), (644, -19, 0)], ink, .34, 2)
+      + _wind([(-604, 89, 0), (-430, 64, 6), (-319, 11, 7), (-128, -85, 0)], p.cut_highlight, .46, 5)
+      + _wind([(62, 106, 0), (341, 34, 7), (466, -29, 9), (682, -68, 0)], p.cut_highlight, .51, 1)
+      + _wind([(-228, -154, 0), (-421, -62, 4), (-558, -42, 14), (-665, 12, 9),
+               (-627, 111, 0)], sky, .78, 6)
+      + _wind([(476, -111, 0), (587, -133, 5), (701, -85, 16), (689, 4, 12),
+               (541, 85, 4), (474, 130, 0)], sky, .74, 3)
+      + _wind([(279, 199, 0), (473, 144, 4), (578, 78, 14), (673, 33, 0)], sky, .69, 1)
+      + _wind([(-578, 135, 0), (-331, 167, 6), (-121, 113, 0)], p.cut_highlight, .4, 2)
+      + _wind([(-74, -169, 0), (154, -139, 7), (478, -133, 0)], p.cut_highlight, .4, 5)
   )
-  bg = defs + f'<rect width="{CANVAS_W}" height="{CANVAS_H}" fill="url(#{sky_id})"/>'
-
-  # Stacked cut-paper nebula stage wings framing the corners without touching the stage
-  wing_dark = mix(palette.cut_shadow, palette.void, 0.42 if not is_light else 0.18)
-  wing_mid = mix(palette.sky_start, palette.void, 0.68 if not is_light else 0.44)
-  wing_hi = mix(palette.sky_end, palette.void, 0.62 if not is_light else 0.34)
-  rim = palette.blush_bright if not is_light else palette.ink
-  rim_op = 0.24 if not is_light else 0.28
-  sh_op = 0.30 if not is_light else 0.14
-
-  slide = (1.0 - max(0.0, min(1.0, curtains))) * 260.0
-
-  def paper_sheet(d: str, fill: str, sh_dx: float, sh_dy: float) -> str:
-    return (
-        f'<path d="{d}" transform="translate({sh_dx} {sh_dy})" fill="{palette.ink}" fill-opacity="{sh_op:.2f}"/>'
-        f'<path d="{d}" fill="{fill}" stroke="{rim}" stroke-width="2" stroke-opacity="{rim_op:.2f}"/>'
-    )
-
-  # Top-left nebula cloud stack
-  tl_back = "M-40 -40 H540 C480 48 410 108 328 112 C278 114 238 158 176 196 C108 238 42 252 -40 284 Z"
-  tl_front = "M-40 -40 H392 C352 30 296 74 226 84 C162 94 114 148 56 178 C18 198 -10 202 -40 218 Z"
-  # Top-right nebula cloud stack
-  tr_back = "M1960 -40 H1380 C1436 52 1518 112 1608 118 C1668 122 1708 168 1776 202 C1842 234 1902 254 1960 278 Z"
-  tr_front = "M1960 -40 H1546 C1584 26 1648 76 1720 88 C1780 98 1838 144 1960 198 Z"
-  # Bottom-left & bottom-right layered horizon hills (diorama footlights)
-  bl_back = "M-40 1120 V854 C62 848 164 892 262 944 C358 996 446 1018 564 1120 Z"
-  bl_front = "M-40 1120 V934 C46 926 138 964 218 1012 C276 1046 332 1068 398 1120 Z"
-  br_back = "M1960 1120 V838 C1852 846 1742 894 1648 946 C1546 1002 1460 1024 1344 1120 Z"
-  br_front = "M1960 1120 V922 C1864 926 1772 968 1686 1014 C1620 1050 1554 1072 1488 1120 Z"
-
-  wings = (
-      group(f"translate({-slide:.2f} 0)", paper_sheet(tl_back, wing_dark, 10, 14) + paper_sheet(tl_front, wing_mid, 8, 10))
-      + group(f"translate({slide:.2f} 0)", paper_sheet(tr_back, wing_dark, -10, 14) + paper_sheet(tr_front, wing_hi, -8, 10))
-      + group(f"translate({-slide:.2f} {slide * 0.4:.2f})", paper_sheet(bl_back, wing_dark, 8, -8) + paper_sheet(bl_front, wing_mid, 6, -6))
-      + group(f"translate({slide:.2f} {slide * 0.4:.2f})", paper_sheet(br_back, wing_dark, -8, -8) + paper_sheet(br_front, wing_hi, -6, -6))
-  )
-  # Subtle cut-paper dust specks pinned to the corner nebula sheets
-  specks = "".join(
-      f'<circle cx="{sx}" cy="{sy}" r="{sr}" fill="{rim}" fill-opacity="{0.26 if not is_light else 0.22:.2f}"/>'
-      for sx, sy, sr in (
-          (64, 52, 2.6), (146, 84, 1.8), (222, 40, 2.0), (1798, 56, 2.4),
-          (1708, 102, 1.8), (1864, 148, 2.0), (74, 1022, 2.2), (188, 1044, 1.7),
-          (1816, 1004, 2.4), (1712, 1042, 1.8),
-      )
-  )
-  return bg + wings + specks
+  return bg + defs + group(f"translate({CX} {CY}) rotate({ROLL_DEG}) scale({reveal:.5f})", art)
 
 
-def _paper_stars_svg(w_fast: float, palette: ThemePalette, anim: dict | None) -> str:
-  is_light = palette.mode == "light"
-  fill = palette.blush_bright if not is_light else palette.sky_end
-  edge = palette.ink
-  thread_col = palette.cut_highlight if not is_light else palette.ink
+def _stars(w: float, p: ThemePalette, anim: dict | None) -> str:
+  paper = p.cut_highlight if p.mode == "dark" else p.cut_shadow
   out = []
-  for i, (x, y, r, hanging, is_hex) in enumerate(PAPER_STARS):
-    ss = 1.0 if anim is None else anim["stars"][i]
-    if ss <= 0:
-      continue
-    sway = 2.2 * sin(w_fast + i * 0.9) if hanging else 0.0
-    sx = x + sway
-    pulse = 0.88 + 0.12 * cos(w_fast + i * 1.45)
-    sc = r * pulse * ss
-    d = _star_path(is_hex)
-    part = ""
-    if hanging:
-      part += f'<line x1="{x:.1f}" y1="0" x2="{sx:.2f}" y2="{y:.1f}" stroke="{thread_col}" stroke-width="1.2" stroke-opacity="0.18"/>'
-    # Offset paper drop shadow + crisp die-cut star
-    part += group(
-        f"translate({sx + 4:.2f} {y + 5:.2f}) scale({sc:.3f})",
-        f'<path d="{d}" fill="{palette.ink}" fill-opacity="0.30"/>',
-    )
-    part += group(
-        f"translate({sx:.2f} {y:.2f}) rotate({0.0 if abs(sway) < 1e-6 else sway * 2.1:.2f}) scale({sc:.3f})",
-        f'<path d="{d}" fill="{fill}" stroke="{edge}" stroke-width="{0.14 if is_light else 0.10:.2f}"/>',
-    )
-    out.append(part)
+  for i, (x, y, r) in enumerate(STARS):
+    scale = 1 if anim is None else anim["stars"][i]
+    color = (p.sky_start, paper, p.sky_end)[i % 3] if i < 20 else p.ink
+    out.append(render_star(x, y, r, w, i, color, scale))
+  # Seeded pinpricks are stationary. Only the larger four-point stars pulse.
+  rng = Random(1977)
+  for i in range(290):
+    a, r = rng.uniform(0, tau), rng.uniform(350, 1010)
+    x, y, _ = project_3d(r * cos(a), rng.gauss(0, 50), r * sin(a))
+    color = (p.sky_start, paper, p.sky_end, p.ink)[i % 4]
+    size = rng.uniform(.55, 2.1)
+    out.append(oval(f"{x:.1f}", f"{y:.1f}", f"{size:.1f}", f"{size:.1f}", color, rng.uniform(.35, .9)))
+  opacity = 1 if anim is None else min(1, anim["dust"])
+  return f'<g opacity="{opacity:.4f}">' + "".join(out) + "</g>"
+
+
+def _arc(r: float, start: float, span: float, width: float, color: str, alpha: float) -> str:
+  """Taper both sides of a projected arc to hairlines at the endpoints."""
+  inner, outer = [], []
+  steps = int(abs(span) * 35) + 2
+  for j in range(steps + 1):
+    u = j / steps
+    a = start + span * u
+    h = width * sin(pi * u) ** .72
+    x, z = cos(a), sin(a)
+    inner.append(project_3d((r - h) * x, 0, (r - h) * z)[:2])
+    outer.append(project_3d((r + h) * x, 0, (r + h) * z)[:2])
+  return path(pts_d(inner + outer[::-1]), color, alpha)
+
+
+def _orbits(w: float, p: ThemePalette, stage: float) -> str:
+  if stage <= 0:
+    return ""
+  out = []
+  bright = p.cut_highlight if p.mode == "dark" else p.cut_shadow
+  for i, (_, r, _, turns, phase) in enumerate(ORRERY_SPECS):
+    r *= stage
+    line = p.ink if i < 4 else bright
+    out.append(_arc(r, 0, pi, 1.6, line, .34))
+    out.append(_arc(r, pi, pi, 1.3, line, .24))
+    # Sliding flecks of light along the wakes, brightest just behind each planet.
+    a = radians(phase) + turns * w
+    color = (p.sun_core, p.rim_light, p.frost)[i % 3]
+    out.append(_arc(r, a - 1.13, 1.13, 3.6, color, .62))
+    out.append(_arc(r + 6, a - .73, .51, 1.1, bright, .52))
   return "".join(out)
 
 
-def _orbit_tracks_svg(front: bool, palette: ThemePalette, stage_scale: float) -> str:
-  if stage_scale <= 0:
+def _rotation(angle: float) -> float:
+  # A half-frame advances by exactly 0.15625 degrees. Rounding that to four
+  # places can send equivalent angles on opposite sides of a raster boundary.
+  return round(degrees(atan2(sin(angle), cos(angle))), 5)
+
+
+def _asteroids(front: bool, w: float, p: ThemePalette, stage: float) -> str:
+  if stage <= 0:
     return ""
-  start, end = (0.0, pi) if front else (pi, tau)
-  steps = 72
-  is_light = palette.mode == "light"
-  base_col = palette.orbit_line
-  hi_col = palette.cut_highlight if not is_light else palette.blush_bright
-  parts = []
-  for idx, (_, r_3d, _, _, _) in enumerate(ORRERY_SPECS):
-    r_eff = r_3d * stage_scale
-    pts = [project_3d(r_eff * cos(start + (end - start) * j / steps), 0.0, r_eff * sin(start + (end - start) * j / steps)) for j in range(steps + 1)]
-    d = "M" + " ".join(f"{x:.2f},{y:.2f}" for x, y, _ in pts)
-    w_outer = 2.8 if front else 1.8
-    op_outer = (0.48 if front else 0.28) if not is_light else (0.52 if front else 0.30)
-    parts.append(f'<path d="{d}" fill="none" stroke="{base_col}" stroke-width="{w_outer:.2f}" stroke-opacity="{op_outer:.2f}" stroke-linecap="round"/>')
-    if front:
-      parts.append(f'<path d="{d}" fill="none" stroke="{hi_col}" stroke-width="1.0" stroke-opacity="0.30" stroke-linecap="round"/>')
-  return "".join(parts)
-
-
-def _orbit_trails_svg(front: bool, w_slow: float, palette: ThemePalette, stage_scale: float) -> str:
-  """Subtle gliding orbital comet-trail highlights trailing ~45 deg behind each planet."""
-  if stage_scale <= 0:
-    return ""
-  is_light = palette.mode == "light"
-  parts = []
-  n_seg = 18
-  trail_span = radians(46.0)
-  for idx, (planet, r_3d, _, orbits, phase_deg) in enumerate(ORRERY_SPECS):
-    r_eff = r_3d * stage_scale
-    head = radians(phase_deg) + orbits * w_slow
-    col = (
-        palette.peach if planet.slug in ("mercury", "venus", "mars", "saturn")
-        else (palette.ice if planet.slug in ("earth", "uranus", "neptune") else palette.gold)
-    )
-    segs = []
-    cur = []
-    for j in range(n_seg + 1):
-      u = j / n_seg  # 0 = faint tail end, 1 = planet head
-      ang = head - trail_span * (1.0 - u)
-      if (sin(ang) >= -1e-9) == front:
-        cur.append((u, project_3d(r_eff * cos(ang), 0.0, r_eff * sin(ang))))
-      elif cur:
-        if len(cur) >= 2:
-          segs.append(cur)
-        cur = []
-    if len(cur) >= 2:
-      segs.append(cur)
-    for seg in segs:
-      for k in range(len(seg) - 1):
-        u0, (x0, y0, _) = seg[k]
-        u1, (x1, y1, _) = seg[k + 1]
-        um = 0.5 * (u0 + u1)
-        sw = _q(1.2 + 3.2 * (um ** 1.35))
-        base_op = 0.42 if front else 0.24
-        if is_light:
-          base_op *= 0.85
-        op = _q(base_op * (um ** 1.65))
-        parts.append(
-            f'<line x1="{x0:.2f}" y1="{y0:.2f}" x2="{x1:.2f}" y2="{y1:.2f}" '
-            f'stroke="{col}" stroke-width="{sw:.2f}" stroke-opacity="{op:.3f}" stroke-linecap="round"/>'
-        )
-  return "".join(parts)
-
-
-def _asteroids_svg(front: bool, w_slow: float, palette: ThemePalette, stage_scale: float) -> str:
-  if stage_scale <= 0:
-    return ""
-  parts = []
-  r_eff = ASTEROID_R * stage_scale
-  for k in range(ASTEROID_COUNT):
-    theta = tau * k / ASTEROID_COUNT + w_slow
-    if (sin(theta) >= -1e-9) != front:
+  rng = Random(433)
+  out = []
+  for i in range(84):
+    a = tau * i / 84 + w + rng.uniform(-.03, .03)
+    r = (ASTEROID_R + rng.gauss(0, 14)) * stage
+    altitude = rng.gauss(0, 7)
+    size = rng.uniform(1.0, 4.6) * stage
+    if (sin(a) > 0) != front:
       continue
-    jitter = 1.0 + 0.036 * sin(5 * k) + 0.018 * cos(9 * k)
-    wx = r_eff * jitter * cos(theta)
-    wz = r_eff * jitter * sin(theta)
-    wy = 5.0 * sin(3 * k)
-    sx, sy, persp = project_3d(wx, wy, wz)
-    gx, gy, _ = project_3d(wx, 0.0, wz)
-    pr = (2.1 + 1.5 * (0.5 + 0.5 * cos(7 * k))) * persp * stage_scale
-    col = (palette.chalk, palette.chalk_mauve, palette.slate_3, palette.blush_bright)[k % 4]
-    parts.append(f'<ellipse cx="{gx:.2f}" cy="{gy:.2f}" rx="{pr * 1.1:.2f}" ry="{pr * 0.4:.2f}" fill="{palette.ink}" fill-opacity="0.22"/>')
-    parts.append(
-        f'<circle cx="{sx:.2f}" cy="{sy:.2f}" r="{pr:.2f}" fill="{col}" stroke="{palette.ink}" stroke-width="1.0" '
-        f'fill-opacity="{0.92 if front else 0.66:.2f}"/>'
-    )
-  return "".join(parts)
+    x, y, scale = project_3d(r * cos(a), altitude, r * sin(a))
+    rock = path("M-1.1 -.1 L-.55 -.85 .2 -1 .95 -.38 1 .38 .3 .85 -.63 .76Z", p.ink, .85)
+    rock += path("M-1.1 -.1 L-.55 -.85 .2 -1 .95 -.38 .1 -.5Z", p.blush_bright)
+    out.append(group(f"translate({x:.2f} {y:.2f}) rotate({i * 137 + _rotation(w):.5f}) scale({size * scale:.3f})", rock))
+  return "".join(out)
 
 
-def _paper_sun_svg(f_fast: float, palette: ThemePalette, ids: SvgIds, scale: float = 1.0, w_slow: float = 0.0) -> str:
+def _sun(p: ThemePalette, ids: SvgIds, w: float, slow: float, scale: float) -> str:
+  """A backlit ball of plasma with a windblown corona and looping prominences."""
   if scale <= 0:
     return ""
-  w_fast = tau * f_fast / FAST_FRAMES
-  glow_id = ids.i("sun_glow")
-  core_id = ids.i("sun_core")
-  sx, sy, _ = project_3d(0.0, 12.0, 0.0)
-  gx, gy, _ = project_3d(0.0, 0.0, 0.0)
-  sticker = palette.blush_bright if palette.mode == "dark" else mix(palette.catchlight, palette.sun_core, 0.12)
-
+  glow, surface, clip = ids.i("halo"), ids.i("sun"), ids.i("photosphere")
   defs = (
-      f'<radialGradient id="{glow_id}" cx=".5" cy=".5" r=".5">'
-      f'<stop offset="0" stop-color="{palette.sun_core}" stop-opacity=".68"/>'
-      f'<stop offset=".42" stop-color="{palette.sun_mid}" stop-opacity=".34"/>'
-      f'<stop offset=".78" stop-color="{palette.sun_outer}" stop-opacity=".10"/>'
-      f'<stop offset="1" stop-color="{palette.sun_outer}" stop-opacity="0"/>'
-      "</radialGradient>"
-      f'<radialGradient id="{core_id}" cx=".36" cy=".34" r=".68">'
-      f'<stop offset="0" stop-color="{palette.sun_core}"/>'
-      f'<stop offset=".55" stop-color="{palette.sun_mid}"/>'
-      f'<stop offset="1" stop-color="{palette.sun_outer}"/>'
-      "</radialGradient>"
+      f'<radialGradient id="{glow}">'
+      f'<stop stop-color="{p.sun_mid}" stop-opacity=".85"/>'
+      f'<stop offset=".37" stop-color="{p.sun_outer}" stop-opacity=".6"/>'
+      f'<stop offset=".65" stop-color="{p.sun_flare}" stop-opacity=".22"/>'
+      f'<stop offset="1" stop-color="{p.sun_flare}" stop-opacity="0"/>'
+      '</radialGradient>'
+      f'<radialGradient id="{surface}" cx=".69" cy=".24" r=".85">'
+      f'<stop stop-color="{p.sun_core}"/>'
+      f'<stop offset=".51" stop-color="{mix(p.sun_core, p.sun_mid, .56)}"/>'
+      f'<stop offset=".81" stop-color="{p.sun_outer}"/>'
+      f'<stop offset="1" stop-color="{p.sun_flare}"/>'
+      '</radialGradient>'
+      f'<clipPath id="{clip}"><circle r="{SUN_RADIUS}"/></clipPath>'
   )
-
-  # Scalloped back sunburst (16 petals, rotating CW once per 8s)
-  n_back = 128
-  back_pts = []
-  for j in range(n_back):
-    t = tau * j / n_back
-    r = (SUN_RADIUS + 20.0) + 12.0 * cos(16 * (t - w_fast / 16.0))
-    back_pts.append((r * cos(t), r * sin(t)))
-  back_d = pts_d(back_pts)
-
-  # Undulating mid corona (12 waves, counter-rotating)
-  n_mid = 96
-  mid_pts = []
-  for j in range(n_mid):
-    t = tau * j / n_mid
-    r = (SUN_RADIUS + 10.5) + 6.8 * sin(12 * (t + w_fast / 12.0)) + 2.5 * cos(6 * t - w_fast)
-    mid_pts.append((r * cos(t), r * sin(t)))
-  mid_d = pts_d(mid_pts)
-
-  # Stage floor light pool beneath the Sun
-  floor_pool = oval(gx, gy + 8, 170 * scale, 56 * scale, palette.sun_mid, 0.14)
-
-  # Layer 3: front golden core standee + centered GRS-inspired solar convection vortex
-  sun_clip = ids.i("sun_core_clip")
-  granulation = "".join(
-      oval(
-          f"{28.0 * cos(idx * 2.1 + 0.3) * (0.45 + 0.5 * ((idx * 3) % 5) / 4.0):.2f}",
-          f"{28.0 * sin(idx * 2.1 + 0.3) * (0.45 + 0.5 * ((idx * 3) % 5) / 4.0):.2f}",
-          f"{9.0 + 3.0 * (idx % 3):.1f}",
-          f"{6.0 + 2.0 * ((idx + 1) % 3):.1f}",
-          palette.sun_outer if idx % 2 == 0 else palette.sun_mid,
-          0.22,
-      )
-      for idx in range(7)
+  halo = oval(0, 0, 302, 302, ids.url("halo"))
+  # Pull wet edges into long, uneven points in the direction of the wind.
+  for k, (color, width, opacity) in enumerate((
+      (p.sun_flare, 47, .36), (p.sun_flare, 32, .89),
+      (p.sun_outer, 25, 1), (p.sun_mid, 14, .89), (p.sun_core, 7, .93),
+  )):
+    pts = []
+    for j in range(450):
+      a = tau * j / 450
+      wave = a + .042 * sin(6*a - w) + .016 * cos(11*a + w + .3*k)
+      plume = (.48 + .24*sin(9*wave - slow + .2*k) + .15*cos(17*wave + w)
+               + .09*sin(23*wave - w + k) + .05*sin(47*wave + .4*k))
+      h = width * (.19 + plume**2)
+      t = a + .006*h
+      pts.append(((SUN_RADIUS + h)*cos(t), (SUN_RADIUS + h)*sin(t)))
+    halo += path(pts_d(pts), color, opacity)
+  # The inner and outer strands share moving roots. Their arches peel
+  # apart as fresh plasma rises off the limb, then subside together.
+  lift = 7 * sin(w)
+  bend = 5 * cos(w)
+  halo += (
+      _wind([(-74, -69, 0), (-101, -100, 11), (-137, -103 - lift, 8),
+             (-154 - bend, -85, 5), (-146, -57, 7), (-89, -48, 0)], p.sun_flare, .97, 2)
+      + _wind([(-49, -108, 0), (-94, -110, 6), (-134, -111 - lift, 4),
+               (-153 - bend, -91, 2), (-158, -73, 0)], p.sun_outer, .89, 6)
+      + _wind([(-66, -78, 0), (-110, -98, 6), (-140, -97 - lift, 2),
+               (-148 - bend, -80, 1), (-123, -63, 0)], p.sun_mid, 1, 1)
+      + _wind([(-88, -44, 0), (-136, -51, 5), (-167 - bend, -82, 1),
+               (-146, -111 - lift, 0)], p.sun_mid, .86, 4)
+      + _wind([(-96, -55, 0), (-133, -66, 5), (-139, -82, 2), (-127, -91, 0)], p.sun_core, .81, 2)
+      + _wind([(87, 44, 0), (124, 52, 10), (152, 76 + bend, 6), (174, 65 + lift, 0)], p.sun_flare, .95, 5)
+      + _wind([(68, 85, 0), (104, 92, 8), (118, 73 - lift, 7),
+               (135, 67 - lift, 3), (158, 79, 0)], p.sun_outer, .94, 3)
+      + _wind([(73, 101, 0), (107, 84, 4), (124, 59 - lift, 3), (144, 68, 0)], p.sun_mid, .97, 1)
+      + _wind([(83, 86, 0), (121, 103 + bend, 3), (138, 87, 0)], p.sun_flare, .87, 6)
   )
-  # 8 staggered-lifetime interlocking golden/amber/coral/cream plasma ribbons
-  ribbons = ""
-  palette_cycle = (palette.sun_outer, palette.sun_flare, palette.gold, palette.sun_core)
-  for k in range(8):
-    age0 = k / 8.0
-    age = (w_fast / tau + age0) % 1.0
-    life = _q(1.0 - (cos(pi * age) ** 6))
-    arm = tau * k / 8.0 - tau * age * 0.25 + 0.18 * sin(w_fast + k * 0.8)
-    r0 = 58.0 - 16.0 * age
-    r1 = 10.0 + 8.0 * (1.0 - age)
-    wid = (4.2 + 2.2 * (k % 2)) * (0.45 + 0.55 * life)
-    col = palette_cycle[k % 4]
-    op = _q((0.52 if k % 4 == 3 else 0.42) * life)
-    if op < 0.01:
+  # Interleaved, tapered curls, each swept from the limb through a different
+  # part of the disc. Their fringes follow the very same flow as the cores.
+  clouds = ""
+  for i, (angle, reach, span, width, color, alpha) in enumerate((
+      (1.26, 78, 2.81, 8, p.sun_flare, .66), (2.96, 63, 1.95, 10, p.sun_core, .93),
+      (.24, 42, 2.37, 11, p.sun_flare, .39), (4.18, 36, 2.74, 4, p.sun_outer, .77),
+      (5.35, 53, 2.22, 9, p.sun_core, .82), (1.86, 32, 1.6, 11, p.sun_mid, .64),
+      (.85, 15, 1.88, 5, p.sun_core, .82), (3.87, 12, 1.46, 6, p.sun_core, .69),
+  )):
+    for offset, size, opacity in ((0, 1, alpha), (-1.4, .16, alpha), (1.27, .26, alpha*.7)):
+      left, right = [], []
+      for j in range(81):
+        u = j / 80
+        a = angle + span*u + .1*sin(6*u - w + i)
+        t = 12*u - .55*i - w
+        r = 124 - reach*u + 3.4*sin(t) + 1.6*sin(t*3 + w) + .6*sin(9*t)
+        r += width * offset * (1 + .24*cos(t))
+        h = size * width * sin(pi*u)**.8 * (.87 + .29*cos(t) + .14*cos(5*t))
+        left.append(((r-h)*cos(a), (r-h)*sin(a)))
+        right.append(((r+h)*cos(a), (r+h)*sin(a)))
+      clouds += path(pts_d(left + right[::-1]), color, opacity)
+  clouds += (
+      _wind([(-114, 21, 0), (-89, 50, 6), (-40, 54, 7), (-7, 26, 4),
+             (21, 21, 2), (42, 35, 0)], p.sun_core, .72, 4)
+      + _wind([(92, -62, 0), (56, -39, 6), (40, -7, 2), (24, 7, 0)], p.sun_outer, .55, 1)
+      + _wind([(-73, -32, 0), (-32, -30, 4), (3, -9, 3), (22, -10, 0)], p.sun_mid, .71, 3)
+      + path("M-71 24 Q-62 10 -53 19 Q-49 26 -64 31 Q-74 30 -71 24Z M-50 14 Q-44 5 -39 11 Q-40 19 -50 14Z",
+             p.sun_flare, .52)
+      + oval(-63, 23, 5, 3.8, p.storm_shade, .32)
+  )
+  # Small islands of granulation follow the convection bands.
+  rng = Random(11)
+  for i in range(61):
+    a = rng.uniform(0, tau)
+    r = rng.uniform(43, 103)
+    x, y = r*cos(a), r*sin(a)
+    size = rng.uniform(.45, 2.1)
+    clouds += oval(f"{x:.2f}", f"{y:.2f}", f"{size:.2f}", f"{size*.74:.2f}",
+                   p.sun_core if i % 3 else p.sun_outer, .64)
+  disc = (oval(0, 0, SUN_RADIUS, SUN_RADIUS, ids.url("sun"))
+          + f'<g clip-path="url(#{clip})">' + group(f"rotate({_rotation(slow):.5f})", clouds) + '</g>')
+  return defs + group(f"translate({CX} {CY}) scale({scale:.5f})", halo + disc)
+
+
+# Reuse the portraits (including their terrain, gazes and blinks) from the
+# solo scenes. Place each orbit in the equatorial plane of its planet.
+# Companion index, solo pose, orbital radius, height, moon radius, phase.
+MOONS = {
+    "earth": ((0, earth.MOON_POS, 344, 99, 54, .6),),
+    "jupiter": ((3, jupiter.MOONS[3], 300, 76, 33, .42),
+                (2, jupiter.MOONS[2], 357, 92, 28, 3.52)),
+    "saturn": ((0, saturn.MOONS[0], 457, 106, 37, 2.23),),
+}
+
+
+def _moons(planet: PlanetWallpaper, p: ThemePalette, f_fast: float, slow: float) -> tuple[str, str]:
+  back, front = "", ""
+  for i, pose, rx, ry, radius, phase in MOONS.get(planet.slug, ()):
+    a = 2 * slow + phase
+    x, y, size = pose[:3]
+    mult = [0.0] * planet.companion_count
+    mult[i] = 1.0
+    ids = SvgIds(f"p{planet.index}_m{i}_")
+    art = render_shared_defs(p, ids) + planet.render_companions(
+        f_fast, p, anim={"sprites": mult}, id_prefix=ids.prefix)
+    pose_svg = group(
+        f"translate({rx*cos(a):.2f} {ry*sin(a):.2f}) scale({radius/size:.5f}) translate({-x} {-y})",
+        art,
+    )
+    if sin(a) < 0:
+      back += pose_svg
+    else:
+      front += pose_svg
+  return back, front
+
+
+def _southern_belts(planet: PlanetWallpaper, w: float, p: ThemePalette) -> str:
+  """Continue the jets below the latitude where the solo medallion crops them."""
+  out = []
+  for i, (latitude, width, opacity) in enumerate(((108, 4, .44), (145, 9, .64), (178, 6, .44), (198, 2, .32))):
+    if i == 0 and planet.slug != "jupiter":
       continue
-    la, lb = [], []
-    for j in range(25):
-      u = j / 24.0
-      t = arm + u * 2.85 + 0.28 * sin(u * 5.0 - w_fast)
-      r = r0 + (r1 - r0) * u
-      h = wid * (sin(pi * u) ** 0.82)
-      la.append(((r - h) * cos(t), (r - h) * sin(t)))
-      lb.append(((r + h) * cos(t), (r + h) * sin(t)))
-    ribbons += path(pts_d(la + lb[::-1]), col, op)
-
-  # 4 curling cut-paper solar prominence loop arcs reaching visibly OUTSIDE back_d
-  prominences = ""
-  for k, base_ang in enumerate((-0.48, 1.12, 2.58, 4.18)):
-    pulse = _q(0.62 + 0.38 * sin(w_fast + k * 1.57))
-    r_anchor = SUN_RADIUS + 14.0
-    reach = SUN_RADIUS + 34.0 + 18.0 * pulse
-    a0, a1 = base_ang - 0.22, base_ang + 0.22
-    curl = 0.14 * sin(w_fast + k * 1.9)
-    x0, y0 = r_anchor * cos(a0), r_anchor * sin(a0)
-    x1, y1 = r_anchor * cos(a1), r_anchor * sin(a1)
-    c1x, c1y = reach * cos(base_ang - 0.18 + curl), reach * sin(base_ang - 0.18 + curl)
-    c2x, c2y = reach * cos(base_ang + 0.18 + curl), reach * sin(base_ang + 0.18 + curl)
-    arc_d = f"M{x0:.2f},{y0:.2f} C{c1x:.2f},{c1y:.2f} {c2x:.2f},{c2y:.2f} {x1:.2f},{y1:.2f}"
-    w_outer = _q(5.8 + 2.2 * pulse)
-    prominences += (
-        f'<path d="{arc_d}" fill="none" stroke="{palette.ink}" stroke-width="{_q(w_outer + 3.4):.2f}" '
-        f'stroke-linecap="round" stroke-opacity="0.88"/>'
-        f'<path d="{arc_d}" fill="none" stroke="{palette.sun_flare}" stroke-width="{w_outer:.2f}" '
-        f'stroke-linecap="round" stroke-opacity="{_q(0.82 + 0.16 * pulse):.3f}"/>'
-        f'<path d="{arc_d}" fill="none" stroke="{palette.sun_core}" stroke-width="{_q(2.2 + 0.8 * pulse):.2f}" '
-        f'stroke-linecap="round" stroke-opacity="{_q(0.76 + 0.20 * pulse):.3f}"/>'
-    )
-
-  swirl_a = f'<clipPath id="{sun_clip}"><circle r="{SUN_RADIUS - 1}"/></clipPath>' + (
-      f'<g clip-path="url(#{sun_clip})">'
-      + group(f"rotate({(w_slow * 180.0 / pi):.2f})", granulation)
-      + ribbons
-      + "</g>"
-  )
-  art = (
-      defs
-      + oval(0, 0, SUN_RADIUS * 2.9, SUN_RADIUS * 2.9, f"url(#{glow_id})")
-      # Layer 1: drop shadow + thick die-cut border behind sunburst
-      + group("translate(6 10)", f'<path d="{back_d}" fill="{palette.ink}" fill-opacity="0.34"/>')
-      + f'<path d="{back_d}" fill="{palette.ink}" transform="scale(1.06)"/>'
-      + f'<path d="{back_d}" fill="{sticker}"/>'
-      + f'<path d="{back_d}" fill="{palette.sun_flare}" transform="scale(0.95)"/>'
-      # Curling cut-paper prominence loop arcs perched outside back_d, framed behind mid_d
-      + prominences
-      # Layer 2: mid undulating paper corona
-      + group("translate(3 5)", f'<path d="{mid_d}" fill="{palette.ink}" fill-opacity="0.28"/>')
-      + f'<path d="{mid_d}" fill="{palette.sun_outer}" stroke="{palette.ink}" stroke-width="2.2"/>'
-      # Layer 3: front golden core standee + granulation + hypnotic convection vortex
-      + oval(0, 0, SUN_RADIUS, SUN_RADIUS, f"url(#{core_id})")
-      + swirl_a
-      + f'<circle r="{SUN_RADIUS}" fill="none" stroke="{palette.ink}" stroke-width="3.2"/>'
-      + oval(-18, -22, 20, 12, palette.sun_core, 0.45)
-  )
-  return floor_pool + group(f"translate({sx:.2f} {sy:.2f}) scale({scale:.4f})", art)
+    if i == 1 and planet.slug != "jupiter":
+      latitude = 159
+    left, right = [], []
+    for j in range(141):
+      a = pi * (j/140 - .5)
+      t = (9 - i)*a - w + 2.25*i
+      y = latitude + 17*(cos(a)-1) + 3.3*sin(t) + 1.9*cos(3*t + a) + .94*sin(8*t)
+      h = width * (.77 + .24*sin(t + i) + .19*cos(4*t))
+      for bank, v in ((left, y-h), (right, y+h)):
+        bank.append(((RADIUS**2 - v**2)**.5 * sin(a), v))
+    tint = p.periwinkle if planet.slug == "neptune" else p.rim_light
+    out.append(path(pts_d(left + right[::-1]), tint, opacity))
+  return "".join(out)
 
 
-def _render_planet_standee(
-    planet: PlanetWallpaper,
-    idx: int,
-    r_3d: float,
-    r_px: float,
-    orbits: int,
-    phase_deg: float,
-    f_fast: float,
-    f_slow: float,
-    palette: ThemePalette,
-    anim: dict | None,
-) -> tuple[float, str, str]:
-  """Return (wz_depth, ground_shadow_svg, standee_svg) for painter's sorting."""
-  w_fast = tau * f_fast / FAST_FRAMES
-  w_slow = tau * f_slow / SolarSystemWallpaper.loop_frames
-  pop = 1.0 if anim is None else anim["planets"][idx]
+def planet_position(idx: int, slow: float, stage: float = 1) -> tuple[float, float, float, float]:
+  """Return screen centre, projected radius and depth at a given orbital phase."""
+  _, orbit, size, turns, phase = ORRERY_SPECS[idx]
+  a = radians(phase) + turns * slow
+  orbit *= stage
+  z = orbit * sin(a)
+  x, y, perspective = project_3d(orbit * cos(a), 0, z)
+  return x, y, size * perspective, z
+
+
+def _planet(idx: int, f_fast: float, f_slow: float, p: ThemePalette, anim: dict | None) -> tuple[float, str]:
+  planet = ORRERY_SPECS[idx][0]
+  pop = 1 if anim is None else anim["planets"][idx]
   if pop <= 0:
-    return 0.0, "", ""
-  stage_sc = 1.0 if anim is None else anim["stage"]
-  r_eff = r_3d * stage_sc
-
-  theta = radians(phase_deg) + orbits * w_slow
-  wx = r_eff * cos(theta)
-  wz = r_eff * sin(theta)
-  bob = 5.5 * sin(w_fast + idx * 1.15)
-  wy = 22.0 + bob
-
-  gx, gy, g_persp = project_3d(wx, 0.0, wz)
-  sx, sy, persp = project_3d(wx, wy, wz)
-
-  # Subtle cast shadow directly onto the orbital plane beneath the floating standee
-  sh_rx = r_px * g_persp * (1.45 if planet.slug == "saturn" else 1.05) * pop
-  sh_ry = sh_rx * 0.34
-  sh_op = max(0.14, 0.34 - bob * 0.012)
-  ground_shadow = oval(f"{gx:.2f}", f"{gy:.2f}", f"{sh_rx:.2f}", f"{sh_ry:.2f}", palette.ink, sh_op)
-
-  # Standee scale, slight Paper Mario wobble, and gentle planar yaw turn
-  sc = (r_px / RADIUS) * persp * pop
-  wobble = 2.6 * sin(w_fast + idx * 1.35)
-  yaw_sx = 0.96 + 0.04 * cos(theta)
-
-  # Die-cut backing layers (merged fill stack so Saturn/Uranus rings have zero internal seam!)
-  is_light = palette.mode == "light"
-  sticker_fill = palette.blush_bright if not is_light else mix(palette.catchlight, palette.sun_core, 0.18)
-  card_edge = mix(palette.cut_shadow, palette.ink, 0.35 if is_light else 0.12)
-  drop_dx = (1.0 if wx >= 0 else -1.0) * 14.0
-  drop_dy = 22.0
-  edge_dx = -max(-1.0, min(1.0, wx / 820.0)) * 14.0
-  edge_dy = 8.0
-
-  backing_drop = planet.render_paper_backing(border_px=21.0)
-  backing_edge = planet.render_paper_backing(border_px=20.0)
-  backing_rim = planet.render_paper_backing(border_px=22.0)
-  backing_card = planet.render_paper_backing(border_px=15.0)
-
-  body = planet.render_body(f_fast, f_slow, palette, detail="orrery", id_prefix=f"p{planet.index}_")
-
-  # Subtle Sun-facing directional rim highlight arc on the planet standee
-  sun_ang = atan2(-wy, -wx) * 180.0 / pi if (abs(wx) + abs(wy)) > 1.0 else -35.0
-  sun_rim = group(
-      f"rotate({sun_ang:.1f})",
-      f'<circle r="{RADIUS - 4}" fill="none" stroke="{palette.sun_core}" stroke-width="10" '
-      'stroke-dasharray="280 1200" stroke-dashoffset="-140" stroke-linecap="round" stroke-opacity="0.42"/>',
+    return 0, ""
+  slow = tau * f_slow / SolarSystemWallpaper.loop_frames
+  x, y, radius, z = planet_position(idx, slow, 1 if anim is None else anim["stage"])
+  sc = radius * pop / RADIUS
+  # A dark paper edge and a tapered sliver of reflected sunlight. The far
+  # limb carries a trace of reflected colour from the sky.
+  edge = f'<g fill="{p.ink}">{planet.render_paper_backing(border_px=7)}</g>'
+  detail = "full" if planet.slug in ("mercury", "earth") else "orrery"
+  art = planet.render_body(f_fast, f_slow, p, detail=detail, id_prefix=f"p{planet.index}_")
+  if planet.slug in ("jupiter", "venus", "neptune"):
+    drift = tau * f_slow / planet.loop_frames
+    art += _southern_belts(planet, -drift if planet.slug == "venus" else drift, p)
+  limb = f'<circle r="220" fill="none" stroke="{p.sky_end}" stroke-width="5" stroke-opacity=".36"/>'
+  rim = path("M0 -222 A222 222 0 0 1 0 222 A215 222 0 0 0 0 -222Z", p.sun_mid, .88)
+  direction = degrees(atan2(CY - y, CX - x)) - planet.axial_tilt_deg
+  # Turn a translucent terminator towards the Sun as the planet orbits.
+  shade = f"p{planet.index}_night"
+  lighting = (
+      f'<linearGradient id="{shade}">'
+      f'<stop stop-color="{p.ink}" stop-opacity=".43"/>'
+      f'<stop offset=".58" stop-color="{p.ink}" stop-opacity="0"/>'
+      f'<stop offset=".82" stop-color="{p.sun_outer}" stop-opacity=".04"/>'
+      f'<stop offset="1" stop-color="{p.sun_mid}" stop-opacity=".29"/>'
+      '</linearGradient>'
+      + oval(0, 0, RADIUS, RADIUS, f"url(#{shade})")
   )
-
-  # Subtle far-side atmospheric haze so background planets recede naturally
-  haze_svg = ""
-  if wz < -60.0:
-    haze_op = min(0.24, (-wz - 60.0) / 820.0 * 0.28)
-    haze_svg = f'<g fill="{palette.void}" fill-opacity="{haze_op:.3f}">{planet.render_paper_backing(border_px=0.0)}</g>'
-
-  standee = (
-      group(f"translate({drop_dx:.2f} {drop_dy:.2f})", f'<g fill="{palette.ink}" fill-opacity="0.28">{backing_drop}</g>')
-      + group(f"translate({edge_dx:.2f} {edge_dy:.2f})", f'<g fill="{card_edge}">{backing_edge}</g>')
-      + f'<g fill="{palette.ink}">{backing_rim}</g>'
-      + f'<g fill="{sticker_fill}">{backing_card}</g>'
-      + body
-      + sun_rim
-      + haze_svg
+  light = limb + group(f"rotate({direction:.3f})", lighting + rim)
+  if planet.slug == "saturn":
+    light = group("scale(1 .92)", light)
+  art += light
+  behind, ahead = _moons(planet, p, f_fast, slow)
+  return z, group(
+      f"translate({x:.3f} {y:.3f}) scale({sc:.6f}) rotate({planet.axial_tilt_deg:g})",
+      behind + edge + art + ahead,
   )
-
-  # Orbiting miniature die-cut hero moons (Earth Luna, Jupiter Io/Europa, Saturn Titan) on 8 s fast clock
-  mini_back = ""
-  mini_front = ""
-
-  def _mini_pin(mx: float, my: float, mr: float, core: str, accent: str, rim: str) -> str:
-    return (
-        group("translate(8 11)", f'<circle cx="{mx:.2f}" cy="{my:.2f}" r="{mr + 14:.1f}" fill="{palette.ink}" fill-opacity="0.24"/>')
-        + f'<circle cx="{mx:.2f}" cy="{my:.2f}" r="{mr + 14:.1f}" fill="{palette.ink}"/>'
-        + f'<circle cx="{mx:.2f}" cy="{my:.2f}" r="{mr + 7:.1f}" fill="{sticker_fill}"/>'
-        + f'<circle cx="{mx:.2f}" cy="{my:.2f}" r="{mr:.1f}" fill="{core}"/>'
-        + f'<circle cx="{mx - mr * 0.22:.2f}" cy="{my - mr * 0.16:.2f}" r="{mr * 0.34:.1f}" fill="{accent}" fill-opacity="0.72"/>'
-        + f'<circle cx="{mx + mr * 0.30:.2f}" cy="{my + mr * 0.20:.2f}" r="{mr * 0.22:.1f}" fill="{rim}" fill-opacity="0.58"/>'
-    )
-
-  if planet.slug == "earth":
-    ma = 2.0 * w_slow + 0.65
-    mx, my = (RADIUS + 94.0) * cos(ma), 42.0 * sin(ma)
-    m_svg = _mini_pin(mx, my, 27.0, palette.frost, palette.slate_2, palette.catchlight)
-    if sin(ma) < 0:
-      mini_back += m_svg
-    else:
-      mini_front += m_svg
-  elif planet.slug == "jupiter":
-    # Io (warm gold/lava) and Europa (ice/rust) orbiting Jupiter standee
-    for phase_m, rx_m, ry_m, mr, c1, c2, c3 in (
-        (0.4, RADIUS + 76.0, 38.0, 22.0, palette.gold, palette.lava, palette.peach),
-        (3.4, RADIUS + 114.0, 52.0, 20.0, palette.ice, palette.rust, palette.frost),
-    ):
-      ma = 2.0 * w_slow + phase_m
-      mx, my = rx_m * cos(ma), ry_m * sin(ma)
-      m_svg = _mini_pin(mx, my, mr, c1, c2, c3)
-      if sin(ma) < 0:
-        mini_back += m_svg
-      else:
-        mini_front += m_svg
-  elif planet.slug == "saturn":
-    # Titan (golden-peach haze pin) orbiting outside Saturn's compact 392 rings
-    ma = 2.0 * w_slow + 2.1
-    mx, my = (RADIUS + 218.0) * cos(ma), 82.0 * sin(ma)
-    m_svg = (
-        f'<circle cx="{mx:.2f}" cy="{my:.2f}" r="42" fill="{palette.peach}" fill-opacity="0.28"/>'
-        + _mini_pin(mx, my, 24.0, palette.peach, palette.ridge_dark, palette.gold)
-    )
-    if sin(ma) < 0:
-      mini_back += m_svg
-    else:
-      mini_front += m_svg
-
-  # Anchor pop-up scaling cleanly toward the ground shadow during the intro
-  node = group(
-      f"translate({sx:.2f} {sy:.2f}) rotate({wobble:.2f}) scale({sc * yaw_sx:.4f} {sc:.4f})",
-      mini_back + standee + mini_front,
-  )
-  return wz, ground_shadow, node
 
 
 class SolarSystemWallpaper(PlanetWallpaper):
@@ -559,11 +416,9 @@ class SolarSystemWallpaper(PlanetWallpaper):
   stem = "9-solar-system"
   title = "Solar System"
   status = "production"
-  subtitle = "Full-screen fake-3D Paper Mario diorama combining all 8 solo planets"
+  subtitle = "Eight worlds in orbit through sweeping currents of stardust"
   loop_frames = 3 * LOOP_FRAMES
   axial_tilt_deg = ROLL_DEG
-  stars = ()
-  companion_count = 0
 
   def render_body(
       self,
@@ -575,7 +430,8 @@ class SolarSystemWallpaper(PlanetWallpaper):
       id_prefix: str = "",
       anim: dict | None = None,
   ) -> str:
-    return _paper_sun_svg(f_fast, palette, SvgIds(id_prefix), w_slow=tau * f_slow / self.loop_frames)
+    return _sun(palette, SvgIds(id_prefix), tau * f_fast / FAST_FRAMES,
+                tau * f_slow / self.loop_frames, 1 if anim is None else anim["sun"])
 
   def draw_frame(
       self,
@@ -585,58 +441,22 @@ class SolarSystemWallpaper(PlanetWallpaper):
       anim: dict | None = None,
   ) -> bytes:
     ids = SvgIds("ss_")
-    w_fast = tau * f_fast / FAST_FRAMES
-    w_slow = tau * f_slow / self.loop_frames
-    curtains = 1.0 if anim is None else anim["curtains"]
-    stage_sc = 1.0 if anim is None else anim["stage"]
-    sun_sc = 1.0 if anim is None else anim["sun"]
-
-    # Shared eye/shade defs for completeness
+    w = tau * f_slow / self.loop_frames
+    stage = 1 if anim is None else anim["stage"]
     s = f'<svg xmlns="http://www.w3.org/2000/svg" width="{OUT_W}" height="{OUT_H}" viewBox="0 0 {CANVAS_W} {CANVAS_H}">'
-    s += _diorama_backdrop(palette, ids, curtains=curtains)
-    s += _paper_stars_svg(w_fast, palette, anim)
-
-    # Back orbital tracks, comet trails & asteroids (behind Sun)
-    s += _orbit_tracks_svg(False, palette, stage_sc)
-    s += _orbit_trails_svg(False, w_slow, palette, stage_sc)
-    s += _asteroids_svg(False, w_slow, palette, stage_sc)
-
-    back_items: list[tuple[float, str, str]] = []
-    front_items: list[tuple[float, str, str]] = []
-    for idx, (planet, r_3d, r_px, orbits, phase_deg) in enumerate(ORRERY_SPECS):
-      wz, gsh, node = _render_planet_standee(
-          planet, idx, r_3d, r_px, orbits, phase_deg, f_fast, f_slow, palette, anim
-      )
-      if not node:
-        continue
-      if wz < 0.0:
-        back_items.append((wz, gsh, node))
-      else:
-        front_items.append((wz, gsh, node))
-
-    back_items.sort(key=lambda item: item[0])
-    front_items.sort(key=lambda item: item[0])
-
-    # Ground shadows under back planets -> back standees
-    s += "".join(gsh for _, gsh, _ in back_items)
-    s += "".join(node for _, _, node in back_items)
-
-    # Central multi-layered Paper Mario Sun
-    s += _paper_sun_svg(f_fast, palette, ids, scale=sun_sc, w_slow=w_slow)
-
-    # Front orbital tracks, comet trails & asteroids (in front of Sun)
-    s += _orbit_tracks_svg(True, palette, stage_sc)
-    s += _orbit_trails_svg(True, w_slow, palette, stage_sc)
-    s += _asteroids_svg(True, w_slow, palette, stage_sc)
-
-    # Ground shadows under front planets -> front standees
-    s += "".join(gsh for _, gsh, _ in front_items)
-    s += "".join(node for _, _, node in front_items)
-
+    s += _stardust(palette, ids.prefix, 1 if anim is None else anim["dust"])
+    s += _stars(tau * f_fast / FAST_FRAMES, palette, anim)
+    s += _orbits(w, palette, stage)
+    bodies = sorted(_planet(i, f_fast, f_slow, palette, anim) for i in range(len(ORRERY_SPECS)))
+    for front in (False, True):
+      if front:
+        s += self.render_body(f_fast, f_slow, palette, id_prefix=ids.prefix, anim=anim)
+      s += _asteroids(front, w, palette, stage)
+      s += "".join(node for z, node in bodies if (z >= 0) == front)
     return (s + "</svg>").encode()
 
   def intro_params(self, k: int) -> dict:
-    return orrery_intro_params(k, n_planets=len(ORRERY_SPECS), n_stars=len(PAPER_STARS))
+    return orrery_intro_params(k, n_planets=len(ORRERY_SPECS), n_stars=len(STARS))
 
   def verify_extra(self, video_path: Path) -> None:
     def check_crop(name: str, crop: str, width: int, height: int, abs_tol: float = 0.30) -> None:
@@ -660,5 +480,5 @@ class SolarSystemWallpaper(PlanetWallpaper):
         if not ((nearby > 0 and 0.75 <= step / nearby <= 1.25) or abs(step - nearby) <= abs_tol):
           raise ValueError(f"SolarSystem {name} hesitates or jumps at frame {k} ({step:.3f} vs {nearby:.3f})")
 
-    check_crop("Paper Sun", "420:420:1710:790", 420, 420)
+    check_crop("Sun", "420:420:1710:796", 420, 420)
     check_crop("Foreground Orbit", "900:260:1470:1240", 900, 260)

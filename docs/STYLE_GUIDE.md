@@ -5,10 +5,10 @@ Every wallpaper in this repository **must** match the visual craft, motion disci
 ## 1. Canonical Composition
 
 - **Canvas:** SVG `viewBox="0 0 1920 1080"`, rendered at 4K `width="3840" height="2160"`.
-- **Medallion:** Centered circular cutout at `(960, 540)` with radius `r = 308`, bordered by a crisp outer ring (`r = 309`, `stroke-width = 4`, color `palette.ink`).
+- **Medallion (solo wallpapers):** Centered circular cutout at `(960, 540)` with radius `r = 308`, bordered by a crisp outer ring (`r = 309`, `stroke-width = 4`, color `palette.ink`).
 - **Planet framing (solo wallpapers):** Centered near `(960, 743)` with `RADIUS = 222`, tilted subtly by `axial_tilt_deg` so the upper hemisphere rises cleanly into the medallion sky.
 - **No Totoro body or ears:** The planet is *purely* the celestial body itself. Personality lives in the floating moon companions' eyes and blinks.
-- **Full-screen diorama (`9-solar-system`):** Uses the full `1920×1080` widescreen stage with **NO circular medallion**. Composes all 8 solo planet bodies (`render_body(detail="orrery")`) onto die-cut Paper Mario standees (`render_paper_backing()`) with drop shadows, cardboard edge thickness, sticker borders, hanging paper stars, stacked nebula stage wings, perspective orbital grooves, a 3D asteroid belt, and a multi-layered cut-paper Sun.
+- **Solar System (`9-solar-system`)** uses the full canvas. The sky gradient sweeps behind the planets in two tapered arms, leaving open space at the corners. Reuse the solo planet bodies, their axial tilts and the original moon portraits. Keep the orbits fine enough that the silhouettes and the warm solar corona lead the eye.
 
 ## 2. Visual Language
 
@@ -22,7 +22,7 @@ Every wallpaper in this repository **must** match the visual craft, motion disci
 
 | Clock | Constant | Duration | Frames | What rides on it |
 |-------|----------|----------|--------|------------------|
-| Slow | `loop_frames` (default `LOOP_FRAMES`) | 16 s / 24 s / 48 s | 384 / 576 / 1152 @ 24 fps | Atmospheric belts (16 s gas giants, 24 s ice giants), rocky surface rotation & Solar System diorama orbits (48 s) |
+| Slow | `loop_frames` (default `LOOP_FRAMES`) | 16 s / 24 s / 48 s | 384 / 576 / 1152 @ 24 fps | Atmospheric belts (16 s gas giants, 24 s ice giants), rocky surface rotation & Solar System orbits (48 s) |
 | Fast | `FAST_FRAMES` | 8 s | 192 @ 24 fps | Moons, blinking eyes, plumes, vortices (GRS / Great Dark Spot), solar corona, twinkling stars |
 | Intro | `INTRO_FRAMES` | 5.5 s | 165 @ 30 fps | One-shot start animation landing **byte-for-byte** on `scene(0)` |
 
