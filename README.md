@@ -2,7 +2,7 @@
 
 Eight planet portraits and a Solar System in motion. Layered cutouts, textured cloud belts, and sweeping stardust take their colors from your Omarchy theme.
 
-[**Download v0.1.0**](https://github.com/iggut/omarchy-jupiter-wallpaper/releases/tag/v0.1.0) · [Quick start](#quick-start-on-omarchy) · [Gallery](#gallery) · [Theme setup](docs/THEMING.md)
+[**Download v0.2.0**](https://github.com/iggut/omarchy-jupiter-wallpaper/releases/tag/v0.2.0) · [Live transitions](#quick-start-on-omarchy) · [Gallery](#gallery) · [Theme setup](docs/THEMING.md)
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/previews/solar-system-catppuccin.png">
@@ -15,12 +15,32 @@ Each wallpaper renders a **3840 × 2160** lossless WebP still, a seamless **24 f
 
 ## Quick start on Omarchy
 
-Install Python 3.12 or later, `rsvg-convert` (Arch package `librsvg`), and FFmpeg. The renderer uses Python’s standard library. Omarchy’s `owe` plays the loops and intros. For the release package, see [Arch package](#arch-package).
+### Install the ready-made Catppuccin collection
+
+Select **Catppuccin** in Omarchy. Run these commands as your desktop user. The live camera requires **OWE 0.2.20** and VA-API decoding for **6400 × 3840 HEVC**. Check your version with `owe --version`.
 
 ```bash
-git clone https://github.com/iggut/omarchy-jupiter-wallpaper.git
+sudo pacman -S --needed base-devel git meson ninja python librsvg ffmpeg curl
+git clone --depth 1 --branch v0.2.0 https://github.com/iggut/omarchy-jupiter-wallpaper.git
 cd omarchy-jupiter-wallpaper
+./live/setup install
+```
 
+Open Omarchy’s background picker, select **9-solar-system**, then choose a planet. The first launch can take about 15 seconds. Switching between the nine views keeps the clock running.
+
+The installer downloads **1.9 GB**, checks both files, replaces matching Catppuccin wallpapers, builds a user-local player and restarts your OWE user service. Allow **6 GB of free space** for downloads, extraction and installation. Your current theme and wallpaper selection stay unchanged.
+
+- **Ordinary playback** — Run `./live/setup wallpapers` instead of `install` to skip the custom player and live video. This also works on other OWE versions.
+- **Undo live switching** — Run `./live/setup disable` to restore the stock player and keep your wallpapers.
+- **Arch package users** — Use `omarchy-solar-live` in place of `./live/setup`. See [Arch package](#arch-package).
+
+See the [live camera guide](live/README.md) for GPU checks, custom themes, upgrades and troubleshooting.
+
+### Render your own theme
+
+From the repository directory, use Python 3.12 or later, `rsvg-convert` (Arch package `librsvg`) and FFmpeg.
+
+```bash
 # Render and activate the Solar System in your current theme.
 ./bin/omarchy-solar build 9-solar-system --theme current --encoder auto
 ./bin/omarchy-solar install 9-solar-system --theme current --set
@@ -30,6 +50,8 @@ owe refresh
 Use a target from the collection table to build another wallpaper, or use `all` in both commands to add the entire collection to Omarchy’s background picker. Omit `--set` to install without selecting a wallpaper. Add `--still-only` to the build for a static preview or `--dry-run` to the install to see which files will be copied.
 
 Builds default to `${XDG_CACHE_HOME:-~/.cache}/omarchy/solar-wallpapers/<theme>/`. Each full build contains a lossless WebP still, `loops/<target>.mp4`, and `intros/<target>.mp4`. Installation copies these into `${XDG_CONFIG_HOME:-~/.config}/omarchy/backgrounds/<theme>/`. Set a custom build path with `--out-dir` and pass the same path to install with `--src-dir`.
+
+For live transitions in your current theme, build and install `all`, then run `./live/setup build`. This step requires a VA-API HEVC encoder.
 
 The default encoder is `libx264`. Use `--encoder auto` to try VA-API H.264 on supported hardware with a fallback to `libx264`.
 
@@ -90,11 +112,11 @@ The optional `theme-set` hook rebuilds wallpapers when you switch themes and pri
 
 ## Arch package
 
-Save these three release files in the same directory and run `makepkg -si` there.
+Save the recipe and install script in the same directory and run `makepkg -si` there. The recipe downloads the source archive automatically. You can also place it alongside the other files.
 
-- [PKGBUILD](https://github.com/iggut/omarchy-jupiter-wallpaper/releases/download/v0.1.0/PKGBUILD)
-- [Install script](https://github.com/iggut/omarchy-jupiter-wallpaper/releases/download/v0.1.0/omarchy-solar-wallpapers.install)
-- [Source archive](https://github.com/iggut/omarchy-jupiter-wallpaper/releases/download/v0.1.0/omarchy-solar-wallpapers-0.1.0.tar.gz)
+- [PKGBUILD](https://github.com/iggut/omarchy-jupiter-wallpaper/releases/download/v0.2.0/PKGBUILD)
+- [Install script](https://github.com/iggut/omarchy-jupiter-wallpaper/releases/download/v0.2.0/omarchy-solar-wallpapers.install)
+- [Source archive](https://github.com/iggut/omarchy-jupiter-wallpaper/releases/download/v0.2.0/omarchy-solar-wallpapers-0.2.0.tar.gz)
 
 The recipe verifies the source archive’s SHA-256 before building. After installation, use `omarchy-solar` in place of `./bin/omarchy-solar`. To enable the packaged hook, run this command.
 

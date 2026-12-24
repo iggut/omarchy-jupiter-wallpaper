@@ -1,0 +1,91 @@
+#!/bin/bash
+# Install the published Catppuccin set or enable a locally rendered theme.
+set -euo pipefail
+usage() {
+  cat <<'HELP'
+Usage: live/setup COMMAND
+  install           Download Catppuccin wallpapers and enable live switching
+  wallpapers        Download only the ordinary Catppuccin stills, loops and intros
+  build [DEVICE]    Enable live switching for the current theme's installed loops
+  disable           Restore the distribution's OWE service, keeping wallpapers
+
+Run as your desktop user. Install replaces matching Catppuccin files and
+restarts owed.service. It does not switch your theme or select a wallpaper.
+HELP
+}
+fail() { echo "Solar: $*" >&2; exit 1; }
+mode=${1:-help}
+case "$mode" in
+  help|-h|--help) usage; exit 0 ;;
+  install|wallpapers|build|disable) ;;
+  *) usage >&2; exit 2 ;;
+esac
+[[ $EUID != 0 ]] || fail 'Run as your desktop user without sudo.'
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+unit="$config/systemd/user/owed.service.d/solar-camera.conf"
+if [[ $mode == disable ]]; then
+  if [[ -f $unit ]]; then
+    rm -- "$unit"
+    systemctl --user daemon-reload
+    systemctl --user restart owed.service
+  fi
+  exit 0
+fi
+cd "$(dirname "$(realpath "$0")")/.."
+# Use the system Python for a pacman installation even with a version manager.
+if [[ ! -d solar ]]; then export PATH="/usr/bin:$PATH"; fi
+export PYTHONPATH="$PWD"
+version=$(python -c 'from solar import __version__; print(__version__)')
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/omarchy/solar-release/v$version"
+mkdir -p "$cache"
+tmp=$(mktemp -d "$cache/setup.XXXXXXXX")
+trap 'rm -r -- "$tmp"' EXIT
+fetch() {
+  local name=$1 digest
+  digest=$(awk -v name="$name" '$2 == name {print $1}' live/media.sha256)
+  [[ $digest =~ ^[0-9a-f]{64}$ ]] || fail "No checksum for $name"
+  if [[ ! -f "$cache/$name" ]]; then
+    curl --fail --location --retry 3 --progress-bar --continue-at - \
+      -o "$cache/$name.part" "https://github.com/iggut/omarchy-jupiter-wallpaper/releases/download/v$version/$name"
+    mv "$cache/$name.part" "$cache/$name"
+  fi
+  (cd "$cache"; printf '%s  %s\n' "$digest" "$name" | sha256sum -c -) ||
+    fail "Checksum mismatch. Remove $cache/$name and retry."
+}
+if [[ $mode != wallpapers ]]; then
+  [[ $(/usr/bin/owe --version) == 'owe 0.2.20' ]] ||
+    fail 'Live switching requires OWE 0.2.20. Use the wallpapers command for ordinary playback.'
+  for tool in git ninja pkg-config cc ffmpeg ffprobe; do
+    command -v "$tool" >/dev/null || fail "Missing $tool. See live/README.md."
+  done
+  command -v meson >/dev/null || command -v uvx >/dev/null || fail 'Install meson.'
+  systemctl --user cat owed.service >/dev/null || fail 'Missing OWE user service.'
+  git clone --quiet --depth 1 --branch v0.2.20 https://github.com/omacom/owe.git "$tmp/owe"
+  live/build "$tmp/owe"
+fi
+if [[ $mode == build ]]; then
+  theme=$(python -c 'from solar.theme import load_theme; print(load_theme().slug)')
+  loops="$config/omarchy/backgrounds/$theme/loops"
+  python live/atlas.py "$loops" "${2:-/dev/dri/renderD128}"
+else
+  theme=catppuccin
+  loops="$config/omarchy/backgrounds/$theme/loops"
+  fetch catppuccin-4k.tar
+  if [[ $mode == install ]]; then
+    fetch catppuccin-live.mp4
+    ffmpeg -v error -xerror -hwaccel vaapi -hwaccel_output_format vaapi \
+      -i "$cache/catppuccin-live.mp4" -frames:v 4 -f null - ||
+      fail 'Cannot decode the live HEVC video with VA-API. Try the wallpapers command.'
+  fi
+  tar -xf "$cache/catppuccin-4k.tar" -C "$tmp"
+  python -m solar install all --theme catppuccin --src-dir "$tmp/catppuccin"
+  if [[ $mode == install ]]; then
+    install -m644 "$cache/catppuccin-live.mp4" "$loops/.solar-atlas.new"
+    mv "$loops/.solar-atlas.new" "$loops/.solar-atlas.mp4"
+  fi
+fi
+if [[ $mode != wallpapers ]]; then
+  live/enable "$tmp/owe/build"
+  echo 'Live camera enabled. Use live/setup disable to restore the stock player.'
+fi
+echo "Choose a Solar System wallpaper in the $theme theme."

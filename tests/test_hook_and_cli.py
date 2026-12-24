@@ -26,6 +26,30 @@ class HookAndCliTests(unittest.TestCase):
     sp.check_call(["bash", "-n", str(REPO_ROOT / "PKGBUILD")])
     sp.check_call(["bash", "-n", str(REPO_ROOT / "omarchy-solar-wallpapers.install")])
 
+  def test_live_installer_entry_points(self) -> None:
+    for name in ("build", "enable", "setup", "launch"):
+      script = REPO_ROOT / "live" / name
+      self.assertTrue(os.access(script, os.X_OK))
+      sp.check_call(["bash", "-n", script])
+    usage = sp.check_output([REPO_ROOT / "live/setup", "--help"], text=True)
+    for action in ("install", "wallpapers", "build", "disable"):
+      self.assertIn(action, usage)
+
+  def test_live_setup_rejects_bad_cached_media(self) -> None:
+    from solar import __version__
+    if os.geteuid() == 0:
+      self.skipTest("Installer refuses root before reading media")
+    with tempfile.TemporaryDirectory() as tmp:
+      cache = Path(tmp) / "omarchy/solar-release" / f"v{__version__}"
+      cache.mkdir(parents=True)
+      (cache / "catppuccin-4k.tar").write_bytes(b"corrupt")
+      result = sp.run([REPO_ROOT / "live/setup", "wallpapers"], cwd=tmp,
+                      env={**os.environ, "XDG_CACHE_HOME": tmp, "XDG_CONFIG_HOME": tmp},
+                      capture_output=True, text=True)
+      self.assertNotEqual(result.returncode, 0)
+      self.assertIn("Checksum mismatch", result.stderr)
+      self.assertFalse((Path(tmp) / "omarchy/backgrounds").exists())
+
   def test_makepkg_printsrcinfo_if_available(self) -> None:
     if shutil.which("makepkg") is None:
       self.skipTest("makepkg not installed")

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "omarchy-solar-wallpapers"
-version = "0.1.0"
+version = "0.2.0"
 description = "Procedural, Omarchy-themable 4K Solar System animated wallpapers, stills, and intros."
 readme = "README.md"
 license = "MIT"

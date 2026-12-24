@@ -10,6 +10,7 @@ cp live/camera.h live/solar.h "$src/src/common/"
 PYTHONPATH=. python live/generate.py >"$src/src/common/layout.h"
 python -c 'import json;print(json.dumps(open("live/camera.glsl").read()))' >"$src/src/common/shader.inc"
 if [[ ! -f "$src/build/build.ninja" ]]; then
-  uvx meson setup "$src/build" "$src" --buildtype=release
+  if command -v meson >/dev/null; then runner=(meson); else runner=(uvx meson); fi
+  "${runner[@]}" setup "$src/build" "$src" --buildtype=release
 fi
 ninja -C "$src/build" src/daemon/owed src/render/owe-render
