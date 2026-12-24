@@ -60,12 +60,12 @@ omarchy hook install theme-set /usr/share/omarchy-solar-wallpapers/hooks/50-sola
 ### Git Checkout
 ```bash
 mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/omarchy"
-cat > "${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/solar-wallpapers.conf" <<'EOF'
-OMARCHY_SOLAR_REPO="/home/iggut/Projects/omarchy-jupiter-wallpaper"
+cat > "${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/solar-wallpapers.conf" <<EOF
+OMARCHY_SOLAR_REPO="$PWD"
 OMARCHY_SOLAR_TARGETS="all"
 OMARCHY_SOLAR_ENCODER="auto"
 EOF
-omarchy hook install theme-set hooks/theme-set.d/50-solar-wallpapers
+omarchy hook install theme-set "$PWD/hooks/theme-set.d/50-solar-wallpapers"
 ```
 
 Optional keys in `${XDG_CONFIG_HOME:-~/.config}/omarchy/solar-wallpapers.conf`:

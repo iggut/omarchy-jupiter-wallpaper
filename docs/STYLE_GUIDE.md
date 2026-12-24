@@ -22,13 +22,13 @@ Every wallpaper in this repository **must** match the visual craft, motion disci
 
 | Clock | Constant | Duration | Frames | What rides on it |
 |-------|----------|----------|--------|------------------|
-| Slow | `loop_frames` (default `LOOP_FRAMES`) | 16 s / 24 s / 48 s | 384 / 576 / 1152 @ 24 fps | Atmospheric belts (16 s gas giants, 24 s ice giants), rocky surface rotation & Solar System orbits (48 s) |
-| Fast | `FAST_FRAMES` | 8 s | 192 @ 24 fps | Moons, blinking eyes, plumes, vortices (GRS / Great Dark Spot), solar corona, twinkling stars |
+| Slow | `loop_frames` (default `LOOP_FRAMES`) | 16 s / 24 s / 48 s / 96 s | 384 / 576 / 1152 / 2304 @ 24 fps | Atmospheric belts (16 s gas giants, 24 s ice giants), rocky surface rotation (48 s) and the full Solar System scene (96 s) |
+| Fast | `FAST_FRAMES` | 8 s | 192 @ 24 fps | Moon bobbing, blinking eyes, plumes, vortices (GRS / Great Dark Spot), solar corona, twinkling stars |
 | Intro | `INTRO_FRAMES` | 5.5 s | 165 @ 30 fps | One-shot start animation landing **byte-for-byte** on `scene(0)` |
 
 Rules:
 - Every fast motion completes an integer number of cycles in 8 s (`fast_frames = 192`).
-- Every slow motion completes an integer number of cycles in `loop_frames` (an exact integer multiple of `fast_frames`: `384`, `576`, or `1152`), and `9-solar-system`'s `1152` is a common multiple of all embedded planets.
+- Every slow motion completes an integer number of cycles in `loop_frames`. In `9-solar-system`, the orbital positions and wakes use the 2304-frame clock. Each globe keeps its solo rotation period, the moons orbit every 24 seconds, and the Sun and asteroid belt repeat every 48 seconds.
 - Never rely on `% loop_frames` to hide a discontinuous jump — `solar/verify.py` renders **unwrapped** frames at both `fast_frames` and `loop_frames`.
 
 ## 4. Adaptive Dark & Light Theming

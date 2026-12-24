@@ -1,144 +1,99 @@
 # Omarchy Solar System Wallpapers
 
-Eight planet portraits and one view of the whole Solar System. Each wallpaper picks up the colors of your Omarchy theme and comes with a 4K still, a seamless loop, and a short intro.
+Eight planet portraits and one animated Solar System, drawn as layered cutouts with hand-painted textures. Each wallpaper adapts to your Omarchy theme and renders a 3840 × 2160 still, a seamless loop, and a short intro.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/previews/solar-system-catppuccin.png">
-  <img src="docs/previews/solar-system-catppuccin.webp" alt="Eight planets orbit a glowing Sun through sweeping bands of pink and lavender stardust." width="100%">
+  <img src="docs/previews/solar-system-catppuccin.webp" alt="Eight planets orbit a glowing Sun through pink and lavender stardust." width="100%">
 </picture>
 
-*Solar System in Catppuccin Mocha · 48 seconds at normal speed · [View still](docs/previews/solar-system-catppuccin.png)*
+*Solar System in Catppuccin Mocha. The web preview plays the full 96-second orbit at 8 fps. [Open the still image](docs/previews/solar-system-catppuccin.png).*
 
-## Highlights
+## Gallery
 
-- **4K artwork** rendered from procedural SVG using Python’s standard library, `rsvg-convert`, and FFmpeg.
-- **Adaptive colors** drawn from your Omarchy `colors.toml`, including light and monochrome themes.
-- **Slow, continuous motion** with loops of 16, 24, or 48 seconds at 24 fps. Look closely for Io’s plume and the moons blinking.
-- **Omarchy playback** via `owe`, with a lossless WebP still and a 5.5-second intro for each wallpaper.
-- **Automatic updates** via an optional `theme-set` hook that renders the active wallpaper first.
-
-## Collection
-
-| # | Stem | Loop | Companions | Signature Features |
-|---|------|------|------------|--------------------|
-| 1 | `1-mercury` | 48 s | — | 3D rotating `SphereSurface`, Caloris & Pantheon Fossae, Discovery/Enterprise/Beagle Rupes scarps, softened graphite craters, secondary chains, Kuiper/Debussy/Hokusai rays, subsolar corona & calm 5-filament sodium plasma tail |
-| 2 | `2-venus` | 16 s | — | 9 calm retrograde cutout ribbons with counter-eddies, spherical UV-absorber & golden crest streaks, mini-GRS north polar dipole collar & dense golden scattering rim |
-| 3 | `3-earth` | 48 s | Luna | 3D rotating continents, rainforest canopies, Arctic polar cap, dark-mode city-light constellations, ocean sunglint, calm co-drifting clouds, 6-arm comma cyclone & gossamer 3-curtain silk Aurora Borealis |
-| 4 | `4-mars` | 48 s | Phobos, Deimos | Valles Marineris & Noctis Labyrinthus, weathered Olympus Mons & Tharsis Montes with billowing lee-wave veils, 6 spiral Chasma Boreale troughs, calm dust fronts, twilight cirrus & breathing salmon-gold limb glow |
-| 5 | `5-jupiter` | 16 s | 4 Galilean + 9 minor | Velvety 3D sunlit underpainting, multi-hue belt glazes, Juno equatorial plume festoons, north-polar cyclone crown, southern Oval BA & String-of-Pearls, GRS with seating shadow & upper-right scattering glow |
-| 6 | `6-saturn` | 16 s | 5 major + 4 minor | Monumental oblate globe (`SOLO_SCALE=0.88`) matching Jupiter's poster weight, polar hexagon (1 facet/16 s), Dragon Storm & wake, C/B/Cassini+Huygens/A/Encke/Keeler/braided-F rings with Keplerian shimmer arcs & diamond glints |
-| 7 | `7-uranus` | 24 s | 5 major + 2 minor | 98° sideways axial tilt, 8 calm misty cyan/mint cutout bands, soft JWST-inspired polar cyclone cap, sheared Berg oval eddy, vertical ring shadow & eccentric Epsilon ring with ice-shimmer arcs & diamond glints |
-| 8 | `8-neptune` | 24 s | 5 moons (Triton plume) | 8 calm cobalt/periwinkle/ice jets with cirrus shadow relief, 12-ribbon Great Dark Spot & collar-hugging cirrus, Scooter (1 rev/24 s), Dark Spot 2 & continuously orbiting 4-arc Adams ring |
-| 9 | `9-solar-system` | 48 s | Luna, Io, Europa, Titan | All eight planets, curling solar flares, a drifting asteroid belt and two sweeping arms of stardust |
-
-## Visual Gallery
+Both galleries follow the collection order below, left to right and top to bottom.
 
 ### Catppuccin Mocha
 
-![The eight planet portraits and the full Solar System in Catppuccin Mocha](docs/previews/collection-catppuccin.png)
+![Mocha gallery with Mercury, Venus, Earth, Mars, Jupiter, Saturn, Uranus, Neptune, and the Solar System](docs/previews/collection-catppuccin.png)
 
 ### Catppuccin Latte
 
-![Omarchy Solar System Wallpapers — Catppuccin Latte](docs/previews/collection-latte.png)
+![The same nine wallpapers in the light Catppuccin Latte palette](docs/previews/collection-latte.png)
 
-### Jupiter and Saturn up close
+| Jupiter | Saturn |
+| --- | --- |
+| ![Jupiter’s Great Red Spot, cloud belts, and moons in Mocha](docs/previews/jupiter-detail.png) | ![Saturn’s cloud belts, rings, and moons in Mocha](docs/previews/saturn-detail.png) |
 
-| 3D Jupiter (`5-jupiter`) | Monumental Saturn (`6-saturn`) |
-|--------------------------|--------------------------------|
-| ![Jupiter detail preview](docs/previews/jupiter-detail.png) | ![Saturn detail preview](docs/previews/saturn-detail.png) |
+## Collection
 
-## Quick Start & Installation
+| Target | Loop | What you’ll see |
+| --- | ---: | --- |
+| `1-mercury` | 48 s | Rotating cratered terrain, the Caloris basin, and a faint sodium tail |
+| `2-venus` | 16 s | Nine retrograde cloud ribbons and an S-shaped polar vortex |
+| `3-earth` | 48 s | Rotating continents, an Arctic ice cap, aurora, and Luna |
+| `4-mars` | 48 s | Valles Marineris, Olympus Mons, polar spirals, Phobos, and Deimos |
+| `5-jupiter` | 16 s | Shearing cloud belts, the Great Red Spot, four Galilean moons, and nine smaller moons |
+| `6-saturn` | 16 s | A polar hexagon, Cassini-divided rings, and nine moons |
+| `7-uranus` | 24 s | A sideways globe, an eccentric Epsilon ring, and seven moons |
+| `8-neptune` | 24 s | The Great Dark Spot, bright cloud jets, and five moons, including Triton with a plume |
+| `9-solar-system` | 96 s | Eight orbiting planets, solar flares, an asteroid belt, stardust, and four moons |
 
-Requires Python 3.12+ (pure stdlib — no pip dependencies), `rsvg-convert`, and `ffmpeg`.
+The 24 fps loops layer slower planet motion over an 8-second cycle for details such as moon blinks and star twinkles. In the Solar System scene, Mercury completes two orbits per loop and each other planet completes one. Luna, Io, Europa, and Titan orbit every 24 seconds. The Sun and asteroid belt each repeat every 48 seconds. The 30 fps intro lasts 5.5 seconds and ends on the opening scene.
+
+## Quick start on Omarchy
+
+Install Python 3.12 or later, `rsvg-convert` (Arch package `librsvg`), and FFmpeg. The renderer uses Python’s standard library. Omarchy’s `owe` handles animated playback.
 
 ```bash
-# List wallpapers and detected Omarchy themes
-./bin/omarchy-solar list
-./bin/omarchy-solar themes
+git clone https://github.com/iggut/omarchy-jupiter-wallpaper.git
+cd omarchy-jupiter-wallpaper
 
-# Preview a wallpaper across dark & light themes
-./bin/omarchy-solar preview 6-saturn --theme-sheet
-
-# Preview all 9 wallpapers as a 3x3 contact sheet
-./bin/omarchy-solar preview all --theme catppuccin --collection-sheet
-
-# Verify SVG IDs, unwrapped loop seams, dual clock, and intro handoff
-./bin/omarchy-solar verify all --theme catppuccin
-
-# Build 4K lossless WebP stills, 24 fps loops, and 30 fps intros
-# Outputs to ${XDG_CACHE_HOME:-~/.cache}/omarchy/solar-wallpapers/<theme>/
-./bin/omarchy-solar build all --theme catppuccin --out-dir dist/catppuccin
-
-# Use hardware VA-API H.264 encoding when available (falls back to libx264)
-./bin/omarchy-solar build all --theme tokyo-night --encoder auto
-
-# Fast still-only build (used on rapid theme switches)
-./bin/omarchy-solar build all --theme gruvbox --still-only
-
-# Preview install actions without modifying ~/.config/omarchy/
-./bin/omarchy-solar install all --theme catppuccin --src-dir dist/catppuccin --dry-run
-
-# Install built wallpapers into ~/.config/omarchy/backgrounds/<theme>/ and activate
-./bin/omarchy-solar install all --theme catppuccin --src-dir dist/catppuccin --set
+# Render and activate the Solar System in your current theme.
+./bin/omarchy-solar build 9-solar-system --theme current --encoder auto
+./bin/omarchy-solar install 9-solar-system --theme current --set
 owe refresh
 ```
 
-### Automatic Re-Theming on Omarchy Theme Switch
+Use a target from the collection table to build another wallpaper, or use `all` in both commands to add the entire collection to Omarchy’s background picker. Omit `--set` to install without selecting a wallpaper. Add `--still-only` to the build for a static preview or `--dry-run` to the install to see which files will be copied.
 
-Put `omarchy-solar` on `PATH` and install the bundled `theme-set` hook (see [docs/THEMING.md](docs/THEMING.md) for all options):
+Builds default to `${XDG_CACHE_HOME:-~/.cache}/omarchy/solar-wallpapers/<theme>/`. Each full build contains a lossless WebP still, `loops/<target>.mp4`, and `intros/<target>.mp4`. Installation copies these into `${XDG_CONFIG_HOME:-~/.config}/omarchy/backgrounds/<theme>/`. Set a custom build path with `--out-dir` and pass the same path to install with `--src-dir`.
+
+The default encoder is `libx264`. Use `--encoder auto` to try VA-API H.264 on supported hardware with a fallback to `libx264`.
+
+## Preview and change themes
 
 ```bash
-ln -sfn "$PWD/bin/omarchy-solar" ~/.local/bin/omarchy-solar
-cat > ~/.config/omarchy/solar-wallpapers.conf <<EOF
-OMARCHY_SOLAR_REPO="$PWD"
-OMARCHY_SOLAR_TARGETS="all"
-OMARCHY_SOLAR_ENCODER="auto"
-EOF
-omarchy hook install theme-set "$PWD/hooks/theme-set.d/50-solar-wallpapers"
+./bin/omarchy-solar themes
+./bin/omarchy-solar preview 6-saturn --theme-sheet
+./bin/omarchy-solar preview all --theme catppuccin-latte --collection-sheet
 ```
 
-You can also inspect hook instructions anytime via `./bin/omarchy-solar hook-info`.
+`--theme` accepts `current`, a theme name, or a path to `colors.toml`. Previews go into the `previews/` directory under the wallpaper cache unless you specify `--out`.
 
-## Calm Dual-Clock Cadence
+The optional `theme-set` hook rebuilds wallpapers when you switch themes and prioritizes the active Solar System wallpaper. See the [theming guide](docs/THEMING.md) for setup and configuration.
 
-| Clock | Duration | Frames | What Rides On It |
-|-------|----------|--------|------------------|
-| Fast (`fast_frames`) | 8 s | 192 @ 24 fps | Moon blinks, geyser plumes, eye drifts, twinkling stars, GRS/polar ripple timing |
-| Slow (`loop_frames`) | 16 s / 24 s / 48 s | 384 / 576 / 1152 @ 24 fps | Gas giant belts (`16 s`), ice giant belts, rings and the four moons in the group scene (`24 s`), rocky globes & Solar System orbits (`48 s`) |
-| Intro (`INTRO_FRAMES`) | 5.5 s | 165 @ 30 fps | One-shot start animation landing **byte-for-byte** on `scene(0)` |
+## Arch package
 
-Every `loop_frames` value is an exact integer multiple of `fast_frames = 192`, and `9-solar-system`'s `1152`-frame cycle divides evenly across all embedded planets. `solar/verify.py` tests unwrapped frame continuity at every 192-frame boundary.
+Download `PKGBUILD` and `omarchy-solar-wallpapers.install` from the [GitHub release](https://github.com/iggut/omarchy-jupiter-wallpaper/releases/latest) into the same directory, then run `makepkg -si` there. The recipe verifies the tagged source archive and packages the renderer, CLI, and theme hook. Use `omarchy-solar` in place of `./bin/omarchy-solar` in the examples above. To enable the packaged hook, run:
 
-## Arch / Omarchy Package (`PKGBUILD`)
+```bash
+omarchy hook install theme-set /usr/share/omarchy-solar-wallpapers/hooks/50-solar-wallpapers
+```
 
-The repository ships a standard Arch Linux `PKGBUILD`, `omarchy-solar-wallpapers.install` scriptlet, and `LICENSE` (MIT):
-
-- Installs `/usr/bin/omarchy-solar` and the `solar` Python package via `python-build` / `python-installer`
-- Installs the `theme-set` hook to `/usr/share/omarchy-solar-wallpapers/hooks/50-solar-wallpapers` (works out of the box with no `OMARCHY_SOLAR_REPO` needed)
-- Stores runtime builds and previews under `${XDG_CACHE_HOME:-~/.cache}/omarchy/solar-wallpapers/` so `/usr` stays read-only
-- Optional hardware H.264 encoding via `--encoder auto|vaapi` (`libva`)
-
-Validate packaging scripts locally with `make pkg-check`.
-
-## Preserved Reference Baseline (`outputs/`)
-
-The original Catppuccin Jupiter generator and production 4K artifacts remain untouched in `outputs/`:
-
-- `outputs/planet.py`, `outputs/intro.py`, `outputs/check_loop.py`
-- `outputs/planet.svg`, `outputs/5-jupiter.webp`, `outputs/5-jupiter.mp4`, `outputs/5-jupiter-intro.mp4`, `outputs/detail.png`
-
-Run `python3 outputs/check_loop.py` at any time to verify the preserved baseline.
-
-## Documentation
-
-- [docs/STYLE_GUIDE.md](docs/STYLE_GUIDE.md) — Visual craft charter, dual-clock cadence, dark/light theming rules
-- [docs/PLANET_SPECS.md](docs/PLANET_SPECS.md) — Complete scientific & artistic landmark inventory
-- [docs/THEMING.md](docs/THEMING.md) — `colors.toml` mapping, theme sheets & `theme-set` hook setup
-
-## Tests & Verification
+## Verification and reference
 
 ```bash
 make test
+make verify THEME=catppuccin
+make verify THEME=catppuccin-latte
 make check-loop
 make pkg-check
 ```
+
+`make verify` checks SVG IDs, scene recurrence, and the intro handoff. To check the seam of an encoded MP4, run `./bin/omarchy-solar verify` for a single target with `--video /path/to/loop.mp4`. `make check-loop` checks the original Jupiter reference assets in `outputs/`.
+
+- [Planet specifications](docs/PLANET_SPECS.md)
+- [Style guide](docs/STYLE_GUIDE.md)
+- [Theming and hook setup](docs/THEMING.md)
+- [MIT license](LICENSE)

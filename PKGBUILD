@@ -41,7 +41,9 @@ package() {
   install -Dm755 hooks/theme-set.d/50-solar-wallpapers \
     "$pkgdir/usr/share/omarchy-solar-wallpapers/hooks/50-solar-wallpapers"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
-  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  local docdir="$pkgdir/usr/share/doc/$pkgname"
+  install -Dm644 README.md LICENSE PKGBUILD -t "$docdir/"
   install -Dm644 docs/STYLE_GUIDE.md docs/PLANET_SPECS.md docs/THEMING.md \
-    -t "$pkgdir/usr/share/doc/$pkgname/"
+    -t "$docdir/docs/"
+  install -Dm644 docs/previews/*.png docs/previews/*.webp -t "$docdir/docs/previews/"
 }

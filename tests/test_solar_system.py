@@ -5,10 +5,12 @@ import unittest
 from itertools import combinations
 from math import hypot, tau
 
-from solar.base import FAST_FRAMES, INTRO_FRAMES
+from solar.base import FAST_FRAMES, FPS, INTRO_FRAMES
 from solar.encode import rasterize_svg
-from solar.planets.solar_system import ORRERY_SPECS, SolarSystemWallpaper, planet_position
-from solar.svg import CANVAS_H, CANVAS_W
+from solar.planets.solar_system import (
+    MOONS, ORRERY_SPECS, SolarSystemWallpaper, _moons, _orbits, _sun, planet_position,
+)
+from solar.svg import CANVAS_H, CANVAS_W, SvgIds
 from solar.theme import list_themes, load_theme
 from solar.verify import check_unique_svg_ids, verify_wallpaper
 
@@ -51,6 +53,29 @@ class SolarSystemTests(unittest.TestCase):
       # Transits across the Sun are intentional. Planet globes stay distinct.
       for (x, y, r, _), (u, v, s, _) in combinations(bodies, 2):
         self.assertGreater(hypot(x - u, y - v), r + s, frame)
+
+  def test_only_planet_orbits_and_wakes_follow_the_96_second_clock(self) -> None:
+    self.assertEqual(self.ss.loop_frames, 96 * FPS)
+    self.assertEqual([spec[3] for spec in ORRERY_SPECS], [2, 1, 1, 1, 1, 1, 1, 1])
+    # Sample well into the second half, away from any clock boundary.
+    frame = 71 * FPS + 5
+    fast = frame % FAST_FRAMES
+    p = self.catppuccin
+    scene = self.ss.scene(frame, p).decode()
+    orbit = tau * frame / (96 * FPS)
+    self.assertTrue(_orbits(orbit, p, 1) in scene)
+    self.assertTrue(_sun(p, SvgIds("ss_"), tau * fast / FAST_FRAMES, tau * frame / (48 * FPS), 1) in scene)
+    for idx, (planet, *_) in enumerate(ORRERY_SPECS):
+      with self.subTest(planet=planet.slug):
+        x, y, _, _ = planet_position(idx, orbit)
+        self.assertTrue(f'translate({x:.3f} {y:.3f})' in scene)
+        detail = "full" if planet.slug in ("mercury", "earth") else "orrery"
+        body = planet.render_body(fast, frame % planet.loop_frames, p, detail=detail, id_prefix=f"p{idx+1}_")
+        self.assertTrue(body in scene)
+        if planet.slug in MOONS:
+          for layer in _moons(planet, p, fast, tau * frame / (24 * FPS)):
+            if layer:
+              self.assertTrue(layer in scene)
 
   def test_unwrapped_loop_dual_clock_and_intro_handoff(self) -> None:
     res = verify_wallpaper(self.ss, self.catppuccin)

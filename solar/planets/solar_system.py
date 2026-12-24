@@ -9,7 +9,7 @@ from pathlib import Path
 from random import Random
 from statistics import median
 
-from ..base import FAST_FRAMES, LOOP_FRAMES, RADIUS, PlanetWallpaper
+from ..base import FAST_FRAMES, FPS, RADIUS, PlanetWallpaper
 from ..intro import orrery_intro_params
 from ..svg import (
     CANVAS_H, CANVAS_W, OUT_H, OUT_W, SvgIds, contour, grad, group, oval, path, pts_d,
@@ -33,7 +33,12 @@ _CS_R, _SN_R = cos(radians(ROLL_DEG)), sin(radians(ROLL_DEG))
 SUN_RADIUS = 111
 ASTEROID_R = 481
 
-# Planet, orbit radius, apparent globe radius, turns per 48 s, opening longitude.
+# Only the planets and their wakes follow the full orbital period.
+MOON_ORBIT_FRAMES = 24 * FPS
+SUN_FRAMES = 48 * FPS
+ASTEROID_FRAMES = 48 * FPS
+
+# Planet, orbit radius, apparent globe radius, turns per 96 s, opening longitude.
 ORRERY_SPECS = (
     (MercuryWallpaper(), 177, 24, 2, 179),
     (VenusWallpaper(), 262, 36, 1, 5),
@@ -317,10 +322,10 @@ MOONS = {
 }
 
 
-def _moons(planet: PlanetWallpaper, p: ThemePalette, f_fast: float, slow: float) -> tuple[str, str]:
+def _moons(planet: PlanetWallpaper, p: ThemePalette, f_fast: float, moon_phase: float) -> tuple[str, str]:
   back, front = "", ""
   for i, pose, rx, ry, radius, phase in MOONS.get(planet.slug, ()):
-    a = 2 * slow + phase
+    a = moon_phase + phase
     x, y, size = pose[:3]
     mult = [0.0] * planet.companion_count
     mult[i] = 1.0
@@ -369,21 +374,25 @@ def planet_position(idx: int, slow: float, stage: float = 1) -> tuple[float, flo
   return x, y, size * perspective, z
 
 
-def _planet(idx: int, f_fast: float, f_slow: float, p: ThemePalette, anim: dict | None) -> tuple[float, str]:
+def _planet(
+    idx: int, orbit_phase: float, f_fast: float, f_slow: float, p: ThemePalette, anim: dict | None,
+) -> tuple[float, str]:
   planet = ORRERY_SPECS[idx][0]
   pop = 1 if anim is None else anim["planets"][idx]
   if pop <= 0:
     return 0, ""
-  slow = tau * f_slow / SolarSystemWallpaper.loop_frames
-  x, y, radius, z = planet_position(idx, slow, 1 if anim is None else anim["stage"])
+  x, y, radius, z = planet_position(idx, orbit_phase, 1 if anim is None else anim["stage"])
   sc = radius * pop / RADIUS
   # A dark paper edge and a tapered sliver of reflected sunlight. The far
   # limb carries a trace of reflected colour from the sky.
   edge = f'<g fill="{p.ink}">{planet.render_paper_backing(border_px=7)}</g>'
   detail = "full" if planet.slug in ("mercury", "earth") else "orrery"
-  art = planet.render_body(f_fast, f_slow, p, detail=detail, id_prefix=f"p{planet.index}_")
+  # Supply the same local surface frame as the solo scene. The cloud
+  # generators only lay out a finite set of neighbouring bands per turn.
+  surface_frame = f_slow % planet.loop_frames
+  art = planet.render_body(f_fast, surface_frame, p, detail=detail, id_prefix=f"p{planet.index}_")
   if planet.slug in ("jupiter", "venus", "neptune"):
-    drift = tau * f_slow / planet.loop_frames
+    drift = tau * surface_frame / planet.loop_frames
     art += _southern_belts(planet, -drift if planet.slug == "venus" else drift, p)
   limb = f'<circle r="220" fill="none" stroke="{p.sky_end}" stroke-width="5" stroke-opacity=".36"/>'
   rim = path("M0 -222 A222 222 0 0 1 0 222 A215 222 0 0 0 0 -222Z", p.sun_mid, .88)
@@ -403,7 +412,7 @@ def _planet(idx: int, f_fast: float, f_slow: float, p: ThemePalette, anim: dict 
   if planet.slug == "saturn":
     light = group("scale(1 .92)", light)
   art += light
-  behind, ahead = _moons(planet, p, f_fast, slow)
+  behind, ahead = _moons(planet, p, f_fast, tau * f_slow / MOON_ORBIT_FRAMES)
   return z, group(
       f"translate({x:.3f} {y:.3f}) scale({sc:.6f}) rotate({planet.axial_tilt_deg:g})",
       behind + edge + art + ahead,
@@ -417,7 +426,7 @@ class SolarSystemWallpaper(PlanetWallpaper):
   title = "Solar System"
   status = "production"
   subtitle = "Eight worlds in orbit through sweeping currents of stardust"
-  loop_frames = 3 * LOOP_FRAMES
+  loop_frames = 96 * FPS
   axial_tilt_deg = ROLL_DEG
 
   def render_body(
@@ -431,7 +440,7 @@ class SolarSystemWallpaper(PlanetWallpaper):
       anim: dict | None = None,
   ) -> str:
     return _sun(palette, SvgIds(id_prefix), tau * f_fast / FAST_FRAMES,
-                tau * f_slow / self.loop_frames, 1 if anim is None else anim["sun"])
+                tau * f_slow / SUN_FRAMES, 1 if anim is None else anim["sun"])
 
   def draw_frame(
       self,
@@ -441,17 +450,17 @@ class SolarSystemWallpaper(PlanetWallpaper):
       anim: dict | None = None,
   ) -> bytes:
     ids = SvgIds("ss_")
-    w = tau * f_slow / self.loop_frames
+    orbit_phase = tau * f_slow / self.loop_frames
     stage = 1 if anim is None else anim["stage"]
     s = f'<svg xmlns="http://www.w3.org/2000/svg" width="{OUT_W}" height="{OUT_H}" viewBox="0 0 {CANVAS_W} {CANVAS_H}">'
     s += _stardust(palette, ids.prefix, 1 if anim is None else anim["dust"])
     s += _stars(tau * f_fast / FAST_FRAMES, palette, anim)
-    s += _orbits(w, palette, stage)
-    bodies = sorted(_planet(i, f_fast, f_slow, palette, anim) for i in range(len(ORRERY_SPECS)))
+    s += _orbits(orbit_phase, palette, stage)
+    bodies = sorted(_planet(i, orbit_phase, f_fast, f_slow, palette, anim) for i in range(len(ORRERY_SPECS)))
     for front in (False, True):
       if front:
         s += self.render_body(f_fast, f_slow, palette, id_prefix=ids.prefix, anim=anim)
-      s += _asteroids(front, w, palette, stage)
+      s += _asteroids(front, tau * f_slow / ASTEROID_FRAMES, palette, stage)
       s += "".join(node for z, node in bodies if (z >= 0) == front)
     return (s + "</svg>").encode()
 
