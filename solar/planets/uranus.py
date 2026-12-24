@@ -2,8 +2,7 @@
 
 Features (matching Jupiter's flat-cutout + dry-brush standard):
 - Iconic ~98-degree sideways axial tilt (``rotate(82)``) with clean
-  back-ring -> globe -> front-ring split (plus matching
-  ``render_paper_backing()`` for the Solar System scene).
+  back-ring -> globe -> front-ring split.
 - 8 serene, silky sideways ``url(#cut)`` atmospheric bands with gentle laminar
   shear rolls, misty cyan/mint/frost tonal washes, dry-brush wisps, a swirling
   layered north-polar methane hood, a sculpted Berg methane vortex cloud with
@@ -20,21 +19,18 @@ from __future__ import annotations
 
 from math import ceil, copysign, cos, exp, pi, sin, sqrt, tau
 from pathlib import Path
-from statistics import median
-import subprocess as sp
 
-from ..base import FAST_FRAMES, LOOP_FRAMES, RADIUS, PlanetWallpaper
+from ..geometry import SYSTEM_FRAMES
+from ..orbits import limb_outline, orbit_frame
+from ..base import FAST_FRAMES, RADIUS, PlanetWallpaper
 from ..intro import back_out, default_intro_params
 from ..svg import SvgIds, group, oval, path, pts_d, render_cut_grad, strokes
-from ..surface import SurfaceMap, limb_shading_svg, render_eye_pair
+from ..surface import SurfaceMap, limb_shading_svg, render_eye_pair, rotating_cloud
 from ..theme import ThemePalette, mix
 
 RING_RY_RATIO = 0.21
-SOLO_TX = 960.0
-SOLO_TY = 720.0
-SOLO_SCALE = 0.90
 
-# latitude height, half width, arc travelled per 16s loop, phase, amplitude, wash attr
+# latitude height, half width, arc travelled per turn, phase, amplitude, wash attr
 URANUS_BELTS = [
     (-176, 5.2, 96, 0.4, 0.34, "frost"),
     (-142, 9.6, 116, 1.9, 0.48, "ice"),
@@ -44,6 +40,10 @@ URANUS_BELTS = [
     (46, 12.2, 124, 2.2, 0.52, "mint"),
     (96, 10.6, 112, 5.1, 0.44, "frost"),
     (142, 7.8, 98, 1.2, 0.32, None),
+]
+ORRERY_BELTS = URANUS_BELTS + [
+    (171, 5.7, 96, 3.3, 0.36, 'mint'),
+    (196, 3.4, 82, 1.7, 0.26, 'frost'),
 ]
 
 # 7 Uranian moons: 5 major (Titania, Oberon, Ariel, Umbriel, Miranda) + 2 minor (Puck, Cordelia)
@@ -127,6 +127,7 @@ def _vertical_ring(
     return strokes("M" + " ".join(f"{x:.2f},{y:.2f}" for x, y in pts), color, sw, op)
 
   parts = [
+      ring_arc(326, 3, pal.ink, .68),
       # Delicate inner 6/5/4 and alpha/beta dusty ringlets
       band(242, 246, pal.slate_3, 0.28 + shimmer),
       band(251, 256, pal.periwinkle, 0.36 + shimmer),
@@ -144,7 +145,7 @@ def _vertical_ring(
     parts.append(ring_arc(298, 1.85, pal.cut_highlight, 0.66))
     parts.append(ring_arc(304, 1.0, pal.catchlight, 0.52))
 
-    # 3 gliding luminous ice-shimmer arcs orbiting along the eccentric Epsilon ring (1-slot / 24 s)
+    # 3 gliding luminous ice-shimmer arcs orbiting along the eccentric Epsilon ring (one slot per turn)
     for k in range(3):
       az0 = (tau * k / 3.0 + w_slow / 3.0) % tau
       span = 0.68
@@ -222,7 +223,7 @@ def _berg_x(w_slow: float) -> float:
 
 
 def _uranus_current(i: int, w_slow: float, cut_url: str, pal: ThemePalette, detail: str) -> str:
-  height, half, travel, ph, amp, wash_attr = URANUS_BELTS[i]
+  height, half, travel, ph, amp, wash_attr = (ORRERY_BELTS if detail == "orrery" else URANUS_BELTS)[i]
   rho = sqrt(max(1.0, RADIUS**2 - height**2))
   limb = pi * rho / 2.0
   rolls = []
@@ -261,7 +262,7 @@ def _uranus_current(i: int, w_slow: float, cut_url: str, pal: ThemePalette, deta
     width = 1.0 + 0.15 * sin(q + 0.5) + 0.09 * cos(0.042 * u - w_slow + ph)
     y = height + (v * width + swell) * (0.72 + 0.28 * z) - 0.055 * rho * (1.0 - z)
     # Subtle jet deflection around the gliding Berg methane storm on belt 3
-    if i == 3:
+    if i == 3 and detail != "orrery":
       x0 = rho * sin(lon)
       y += 6.5 * exp(-((x0 - bx) / 38.0) ** 2)
     x = sqrt(max(0.0, RADIUS**2 - y * y)) * sin(lon)
@@ -386,7 +387,7 @@ def _berg_storm_and_hood(w_slow: float, w_fast: float, pal: ThemePalette, detail
         hood += path(pts_d(st + sb[::-1]), col, op * fade)
       hood += path(pts_d(inner_pts), pal.catchlight, 0.78 * fade)
 
-    # Secondary gentle methane puff drifting out of phase along a parallel (16 s slow clock)
+    # Secondary gentle methane puff drifting out of phase along a parallel (surface clock)
     cx2 = ((40.0 + 480.0 * (w_slow / tau)) % 480.0) - 240.0
     f2 = max(0.0, 1.0 - (abs(cx2) / 210.0) ** 2.4)
     if f2 > 0.04:
@@ -453,7 +454,7 @@ def _uranus_moon_map(name: str, rot: float, pal: ThemePalette) -> str:
   return "".join(m.ink)
 
 
-def _render_moon(idx: int, spec, w_fast: float, f_fast: float, pal: ThemePalette, ids: SvgIds, sc: float = 1.0) -> str:
+def _render_moon(idx: int, spec, w_fast: float, f_fast: float, pal: ThemePalette, ids: SvgIds, sc: float = 1.0, illumination: str = "") -> str:
   if sc <= 0:
     return ""
   x, y, r, a, ovec, kind, name = spec
@@ -498,6 +499,8 @@ def _render_moon(idx: int, spec, w_fast: float, f_fast: float, pal: ThemePalette
       group(f"rotate({-a})", f'<rect x="-26" y="-26" width="52" height="52" fill="{ids.url("shade")}"/>')
       + strokes(cd, f"url(#{rim_id})", 2.4)
   )
+  if illumination:
+    rim_g, lighting = "", ""
   s += rim_g + f'<clipPath id="{mid}"><path d="{cd}"/></clipPath><g clip-path="url(#{mid})">{terrain}{lighting}</g>'
 
   if is_minor:
@@ -516,6 +519,8 @@ def _render_moon(idx: int, spec, w_fast: float, f_fast: float, pal: ThemePalette
       iris_color=tint, iris_opacity=iris_op,
       gaze_x=gx, gaze_y=gy, is_minor=is_minor, catchlight_r=cr,
   )
+  if illumination:
+    s += f'<g clip-path="url(#{mid})">{group(f"rotate({-a})", illumination)}</g>'
   sc_s = r / 24 if sc == 1 else f"{r / 24 * sc:.4f}"
   return group(f"translate({x} {y}) rotate({a}) scale({sc_s})", s)
 
@@ -527,7 +532,9 @@ class UranusWallpaper(PlanetWallpaper):
   title = "Uranus"
   status = "production"
   subtitle = "98° sideways ice giant, eccentric Epsilon ring & 7 dark-ink moons"
-  loop_frames = 3 * FAST_FRAMES
+  loop_frames = SYSTEM_FRAMES
+  moon_frames = 6 * FAST_FRAMES
+  surface_frames = 3 * FAST_FRAMES
   axial_tilt_deg = 0.0
   companion_count = len(MOONS)
   companion_order = INTRO_ORDER
@@ -539,14 +546,6 @@ class UranusWallpaper(PlanetWallpaper):
   orrery_orbits_per_loop = 1
   orrery_phase_deg = 162.0
 
-  def render_paper_backing(self, border_px: float = 18.0) -> str:
-    rx_ring = 316.0 + border_px
-    ry_ring = rx_ring * RING_RY_RATIO
-    return (
-        f'<circle r="{RADIUS + border_px:.2f}"/>'
-        f'<g transform="rotate(82)"><ellipse rx="{rx_ring:.2f}" ry="{ry_ring:.2f}"/></g>'
-    )
-
   def render_body(
       self,
       f_fast: float,
@@ -556,16 +555,17 @@ class UranusWallpaper(PlanetWallpaper):
       detail: str = "full",
       id_prefix: str = "",
       anim: dict | None = None,
+      illumination: str = "",
   ) -> str:
     ids = SvgIds(id_prefix)
-    w_slow = tau * f_slow / self.loop_frames
+    w_slow = tau * f_slow / self.surface_frames
     w_fast = tau * f_fast / FAST_FRAMES
     ball_id = ids.i("ball")
     ring_scale = 1.0 if anim is None else anim.get("rings", 1.0)
     p = render_cut_grad(palette, ids)
     c_url = ids.url("cut")
-    back_ring = _vertical_ring(False, w_slow, w_fast, palette, ids, detail, ring_scale=ring_scale)
-    front_ring = _vertical_ring(True, w_slow, w_fast, palette, ids, detail, ring_scale=ring_scale)
+    back_ring = _vertical_ring(False, w_slow, w_fast, palette, ids, "full", ring_scale=ring_scale)
+    front_ring = _vertical_ring(True, w_slow, w_fast, palette, ids, "full", ring_scale=ring_scale)
 
     deep_teal = mix(palette.slate_2, palette.mint, 0.34)
     inner = f'<clipPath id="{ball_id}"><circle r="{RADIUS}"/></clipPath><g clip-path="url(#{ball_id})">'
@@ -579,13 +579,20 @@ class UranusWallpaper(PlanetWallpaper):
         "</radialGradient>"
         + oval(0, 0, RADIUS, RADIUS, ids.url("uhaze"))
     )
-    bands = "".join(_uranus_current(i, w_slow, c_url, palette, detail) for i in range(len(URANUS_BELTS)))
+    bands = "".join(_uranus_current(i, w_slow, c_url, palette, detail) for i in range(len(ORRERY_BELTS if detail == "orrery" else URANUS_BELTS)))
     bands += _berg_storm_and_hood(w_slow, w_fast, palette, detail)
+    if detail == "orrery":
+      cloud = (
+          path("M-51 -42 Q-18 -42 -7 -48 Q15 -57 29 -49 Q37 -42 16 -38 Q-3 -36 -51 -42Z",
+               palette.frost, .72)
+          + oval(13, -46, 15, 3.2, palette.catchlight, .82)
+      )
+      bands += rotating_cloud(cloud, w_slow, 0, -44)
     bands += _vertical_ring_shadow(palette)
     inner += group("rotate(82)", bands)
     inner += limb_shading_svg(RADIUS, palette, ids, "limb", max_op=0.64)
-    inner += "</g>"
-    return p + back_ring + inner + front_ring
+    inner += illumination + "</g>"
+    return p + back_ring + inner + limb_outline(palette) + front_ring
 
   def render_companions(
       self,
@@ -594,11 +601,13 @@ class UranusWallpaper(PlanetWallpaper):
       *,
       anim: dict | None = None,
       id_prefix: str = "",
+      moon_lights: list[str] | None = None,
   ) -> str:
     ids = SvgIds(id_prefix)
     w_fast = tau * f_fast / FAST_FRAMES
     return "".join(
-        _render_moon(i, m, w_fast, f_fast, palette, ids, 1.0 if anim is None else anim["sprites"][i])
+        _render_moon(i, m, w_fast, f_fast, palette, ids, 1.0 if anim is None else anim["sprites"][i],
+                     moon_lights[i] if moon_lights else "")
         for i, m in enumerate(MOONS)
     )
 
@@ -607,54 +616,9 @@ class UranusWallpaper(PlanetWallpaper):
     p["rings"] = max(0.0, back_out((k - 42.0) / 24.0, 1.8))
     return p
 
-  def draw_frame(
-      self,
-      f_fast: float,
-      f_slow: float,
-      palette: ThemePalette,
-      anim: dict | None = None,
-  ) -> bytes:
-    from ..svg import render_medallion_frame
-
-    ids = SvgIds()
-    if anim is not None and anim.get("disc", 1.0) <= 0:
-      return render_medallion_frame(palette, "", "", "", disc_scale=anim["disc"], ids=ids)
-    body = self.render_body(f_fast, f_slow, palette, detail="full", id_prefix="", anim=anim)
-    companions = self.render_companions(f_fast, palette, anim=anim, id_prefix="")
-    stars = self.render_stars(f_fast, palette, anim=anim)
-    dy = 0.0 if anim is None else anim["dy"]
-    pt = f"translate({SOLO_TX:g} {SOLO_TY + dy:.2f}) scale({SOLO_SCALE:g})"
-    return render_medallion_frame(
-        palette,
-        body,
-        companions,
-        stars,
-        planet_transform=pt,
-        disc_scale=None if anim is None else anim["disc"],
-        ids=ids,
-    )
+  def draw_frame(self, f_fast: float, f_slow: float, palette: ThemePalette, anim: dict | None = None) -> bytes:
+    return orbit_frame(self, MOONS, f_fast, f_slow, palette, anim)
 
   def verify_extra(self, video_path: Path) -> None:
-    def check_crop(name: str, crop: str, width: int, height: int, abs_tol: float = 0.30) -> None:
-      size = width * height * 3
-      pixels = sp.check_output([
-          "ffmpeg", "-v", "error", "-i", str(video_path), "-vf",
-          f"crop={crop}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
-      ])
-      if len(pixels) != self.loop_frames * size:
-        raise ValueError(f"Expected {self.loop_frames} decoded frames for {name}")
-
-      def change(k: int) -> float:
-        a = ((k - 1) % self.loop_frames) * size
-        b = (k % self.loop_frames) * size
-        return sum(abs(pixels[a + i] - pixels[b + i]) for i in range(0, size, 3)) / (size // 3)
-
-      for k in range(0, self.loop_frames, self.fast_frames):
-        nearby = median(change(k + j) for j in range(-5, 6) if j)
-        step = change(k)
-        print(f"Uranus {name} RGB change at frame {k} {step:.3f}, nearby median {nearby:.3f}")
-        if not ((nearby > 0 and 0.75 <= step / nearby <= 1.25) or abs(step - nearby) <= abs_tol):
-          raise ValueError(f"Uranus {name} hesitates or jumps at frame {k} ({step:.3f} vs {nearby:.3f})")
-
-    check_crop("Vertical Ring/Hood", "360:240:1740:980", 360, 240)
-    check_crop("Miranda", "160:160:1390:740", 160, 160)
+    from ..verify import check_orbit_video
+    check_orbit_video(self, video_path)

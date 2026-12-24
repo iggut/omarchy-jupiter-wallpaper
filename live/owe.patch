@@ -1,0 +1,204 @@
+diff --git a/src/daemon/daemon_ipc.c b/src/daemon/daemon_ipc.c
+index 1f5829d..ad7e00a 100644
+--- a/src/daemon/daemon_ipc.c
++++ b/src/daemon/daemon_ipc.c
+@@ -26,6 +26,7 @@
+ #include "watch.h"
+ #include "json.h"
+ #include "xdg.h"
++#include "solar.h"
+
+ #define MAX_CLIENTS OWE_IPC_MAX_CLIENTS
+ struct owed_ipc {
+@@ -220,8 +221,11 @@ static void handle_command(void *context, struct owe_ipc_client *c, const char *
+                 return;
+             }
+             if (!owed_app_intro_still_is(resolved)) {
+-                app->source_path[0] = '\0';
+-                app->loaded_path[0] = '\0';
++                char atlas[PATH_MAX];
++                if (!solar_view(app->source_path, "/loops", atlas)) {
++                    app->source_path[0] = '\0';
++                    app->loaded_path[0] = '\0';
++                }
+                 owed_app_on_background_changed(resolved);
+             }
+         }
+@@ -255,8 +259,11 @@ static void handle_command(void *context, struct owe_ipc_client *c, const char *
+         if (owed_watch_resolve_current(resolved, sizeof(resolved)) == 0) {
+             /* A playing intro already ends on this very still. */
+             if (!owed_app_intro_still_is(resolved)) {
+-                app->source_path[0] = '\0';
+-                app->loaded_path[0] = '\0';
++                char atlas[PATH_MAX];
++                if (!solar_view(app->source_path, "/loops", atlas)) {
++                    app->source_path[0] = '\0';
++                    app->loaded_path[0] = '\0';
++                }
+                 owed_app_on_background_changed(resolved);
+             }
+             send_ok(c, NULL);
+diff --git a/src/daemon/main.c b/src/daemon/main.c
+index 3630b19..fa13f75 100644
+--- a/src/daemon/main.c
++++ b/src/daemon/main.c
+@@ -31,6 +31,7 @@
+ #include "transcode.h"
+ #include "watch.h"
+ #include "xdg.h"
++#include "solar.h"
+
+ static owed_app_t g_app;
+ static int g_sigpipe[2];
+@@ -749,6 +750,12 @@ int owed_app_start_intro(const char *path, bool from_still, bool hold) {
+     if (!path || !*path || !app->supervisor || app->intro_active) {
+         return -1;
+     }
++    char current[PATH_MAX], next[PATH_MAX];
++    if (!hold && *app->loop_still && solar_view(app->source_path, "/loops", current) &&
++        solar_view(path, "/intros", next) && !strcmp(current, next)) {
++        copy_path(app->intro_result, sizeof app->intro_result, "ok");
++        return 0; // The renderer already flies to the selected view.
++    }
+     owed_app_refresh_monitors_if_idle();
+     /* A waiting login intro is answered once, played or not. */
+     login = login_intro_waiting();
+@@ -1516,6 +1523,15 @@ void owed_app_on_background_changed(const char *resolved_path) {
+     if (kind != OWE_KIND_STILL || owe_theme_loop_for(resolved_path, app->loop_path, sizeof(app->loop_path)) != 0) {
+         app->loop_path[0] = '\0';
+     }
++    char old_atlas[PATH_MAX], new_atlas[PATH_MAX];
++    if (solar_view(app->source_path, "/loops", old_atlas) &&
++        solar_view(app->loop_path, "/loops", new_atlas) && !strcmp(old_atlas,new_atlas) &&
++        !(app->hypr && owed_hypr_animations_off(app->hypr)) && !owed_power_on_battery(app->power)) {
++        copy_path(app->loop_still, sizeof app->loop_still, resolved_path);
++        set_source(app->loop_path, OWE_KIND_VIDEO);
++        owed_shell_solar_reveal();
++        return;
++    }
+     app->loop_at_ms = monotonic_ms() + THEME_LOOP_DELAY_MS;
+     set_source(resolved_path, kind);
+ }
+diff --git a/src/daemon/shell.c b/src/daemon/shell.c
+index aae5311..b464e5b 100644
+--- a/src/daemon/shell.c
++++ b/src/daemon/shell.c
+@@ -61,3 +61,19 @@ int owed_shell_plugin_set(bool enabled) {
+     OWE_INFO("shell background %s", enabled ? "enabled" : "disabled");
+     return 0;
+ }
++
++// BackgroundIntro starts polling the first visible frame on a suspension
++// edge. A solar flight retains the renderer, so provide that edge under
++// the shell's outgoing cover without unloading the live video.
++void owed_shell_solar_reveal(void) {
++    char result[128];
++    const char *command = shell_command();
++    char *busy[] = {(char *)command, "shell", "themeIntroBusy", NULL};
++    char *suspend[] = {(char *)command, "background", "setSuspended", "false", NULL};
++    if (owe_spawn_capture(command, busy, result, sizeof result, 500) ||
++        strncmp(result, "pending", 7)) return;
++    owe_spawn_capture(command, suspend, result, sizeof result, 500);
++    suspend[3] = "true";
++    if (owe_spawn_capture(command, suspend, result, sizeof result, 500))
++        owed_shell_plugin_set(false);
++}
+diff --git a/src/daemon/shell.h b/src/daemon/shell.h
+index 162f3ed..cba2a02 100644
+--- a/src/daemon/shell.h
++++ b/src/daemon/shell.h
+@@ -5,3 +5,4 @@
+ /* Enable or disable the Omarchy shell background plugin. Returns 0 when the
+  * shell accepted the change. */
+ int owed_shell_plugin_set(bool enabled);
++void owed_shell_solar_reveal(void);
+diff --git a/src/render/mpv.c b/src/render/mpv.c
+index e4743d2..dc4db6a 100644
+--- a/src/render/mpv.c
++++ b/src/render/mpv.c
+@@ -21,6 +21,8 @@
+ #include "render.h"
+ #include "wayland.h"
+
++#include "camera.h"
++
+ struct owe_mpv {
+     struct owe_wayland *wl;
+     mpv_handle *handle;
+@@ -347,6 +349,7 @@ struct owe_mpv *owe_mpv_new(struct owe_wayland *wl) {
+     mpv_observe_property(m->handle, 2, "dwidth", MPV_FORMAT_INT64);
+     mpv_observe_property(m->handle, 3, "dheight", MPV_FORMAT_INT64);
+     mpv_observe_property(m->handle, 4, "hwdec-current", MPV_FORMAT_STRING);
++    mpv_observe_property(m->handle, 5, "time-pos", MPV_FORMAT_DOUBLE);
+     OWE_INFO("libmpv ready");
+     return m;
+ }
+@@ -357,6 +360,7 @@ void owe_mpv_free(struct owe_mpv *m) {
+     }
+     if (m->ctx) {
+         owe_egl_make_current(owe_app_get()->egl);
++        camera_free();
+         mpv_render_context_set_update_callback(m->ctx, NULL, NULL);
+         mpv_render_context_free(m->ctx);
+     }
+@@ -489,6 +493,25 @@ int owe_mpv_load(struct owe_mpv *m, const char *path, bool loop) {
+     if (!m || !path || !*path) {
+         return -1;
+     }
++    char atlas[PATH_MAX];
++    int view = loop ? solar_view(path, "/loops", atlas) : 0;
++    if (view && m->has_video && camera.current && !strcmp(camera.atlas, atlas)) {
++        camera.target = view;
++        camera.last = camera_now();
++        snprintf(m->path, sizeof m->path, "%s", path);
++        OWE_INFO("Solar flight to %d at %.3f", view, camera.pts);
++        return 0;
++    }
++    owe_egl_make_current(owe_app_get()->egl);
++    if (camera.program) camera_free();
++    const char *logical = path;
++    if (view && camera_init()) {
++        camera.current = camera.target = view;
++        camera.position = view == 9 ? 0 : 1;
++        snprintf(camera.atlas,sizeof camera.atlas,"%s",atlas);
++        path = atlas;
++        cmd[1] = path;
++    }
+     if (loop && (length = loop_copy_length(path)) > 0 && (edl = loop_edl(path, &copies))) {
+         cmd[1] = edl;
+     }
+@@ -499,7 +522,7 @@ int owe_mpv_load(struct owe_mpv *m, const char *path, bool loop) {
+         OWE_ERROR("loadfile failed: %s", mpv_error_string(rc));
+         return -1;
+     }
+-    snprintf(m->path, sizeof(m->path), "%s", path);
++    snprintf(m->path, sizeof(m->path), "%s", logical);
+     if (copies > 1) OWE_INFO("Loop plays as %d copies of %.3f s", copies, length);
+     m->repeats = copies;
+     m->copy_length = copies > 1 ? length : 0.0;
+@@ -622,6 +645,8 @@ bool owe_mpv_process_updates(struct owe_mpv *m) {
+             m->file_loaded = true;
+         } else if (event->event_id == MPV_EVENT_PROPERTY_CHANGE) {
+             mpv_event_property *property = event->data;
++            if (property && property->format == MPV_FORMAT_DOUBLE && property->data &&
++                !strcmp(property->name, "time-pos")) camera.pts = *(double *)property->data;
+             if (property && property->format == MPV_FORMAT_FLAG && property->data &&
+                 strcmp(property->name, "eof-reached") == 0) {
+                 m->eof = *(int *)property->data != 0;
+@@ -671,7 +696,16 @@ const char *owe_mpv_hwdec(struct owe_mpv *m) {
+ }
+
+ static int render_target(struct owe_mpv *m, mpv_render_param *params) {
++    mpv_opengl_fbo *dest = params[0].data;
++    mpv_opengl_fbo target = {.fbo = camera.frame, .w = 6400, .h = 3840};
++    int top_down = 0;
++    int *flip = params[1].data;
++    if (camera.current) {
++        params[0].data = &target;
++        params[1].data = &top_down;
++    }
+     int rc = mpv_render_context_render(m->ctx, params);
++    if (camera.current && rc >= 0) camera_draw(dest->fbo,dest->w,dest->h,*flip);
+     if (rc < 0) {
+         if (!*m->error) OWE_ERROR("mpv OpenGL render failed: %s", mpv_error_string(rc));
+         snprintf(m->error, sizeof(m->error), "OpenGL render failed: %s", mpv_error_string(rc));

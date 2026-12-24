@@ -51,21 +51,30 @@ The same nine scenes in a dark and a light theme. Read each grid left to right, 
 | --- | --- |
 | ![Jupiter’s Great Red Spot, cloud belts, and moons in Mocha](docs/previews/jupiter-detail.png) | ![Saturn’s cloud belts, rings, and moons in Mocha](docs/previews/saturn-detail.png) |
 
+### Continuous switching
+
+The optional [live Solar System camera](live/README.md) keeps one playback clock across all nine views. This recording follows a flight from the Solar System to Jupiter, across to Saturn and back to the overview.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/previews/solar-system-catppuccin.png">
+  <img src="docs/previews/live-camera.webp" alt="The camera follows Jupiter into its circular portrait, pulls back and flies to Saturn before returning to the Solar System." width="100%">
+</picture>
+
 ## Collection
 
 | Target | Loop | What you’ll see |
 | --- | ---: | --- |
-| `1-mercury` | 48 s | Rotating cratered terrain, the Caloris basin, and a faint sodium tail |
-| `2-venus` | 16 s | Nine retrograde cloud ribbons and an S-shaped polar vortex |
-| `3-earth` | 48 s | Rotating continents, an Arctic ice cap, aurora, and Luna |
-| `4-mars` | 48 s | Valles Marineris, Olympus Mons, polar spirals, Phobos, and Deimos |
-| `5-jupiter` | 16 s | Shearing cloud belts, the Great Red Spot, four Galilean moons, and nine smaller moons |
-| `6-saturn` | 16 s | A polar hexagon, Cassini-divided rings, and nine moons |
-| `7-uranus` | 24 s | A sideways globe, an eccentric Epsilon ring, and seven moons |
-| `8-neptune` | 24 s | The Great Dark Spot, bright cloud jets, and five moons, including Triton with a plume |
-| `9-solar-system` | 96 s | Eight orbiting planets, solar flares, an asteroid belt, stardust, and four moons |
+| `1-mercury` | 96 s | Rotating cratered terrain, the Caloris basin, and a faint sodium tail |
+| `2-venus` | 96 s | Eleven retrograde cloud ribbons and an S-shaped polar vortex |
+| `3-earth` | 96 s | Rotating continents, an Arctic ice cap, aurora, and Luna |
+| `4-mars` | 96 s | Valles Marineris, Olympus Mons, polar spirals, Phobos, and Deimos |
+| `5-jupiter` | 96 s | Shearing cloud belts, the Great Red Spot, four Galilean moons, and nine smaller moons |
+| `6-saturn` | 96 s | A polar hexagon, Cassini-divided rings, and nine moons |
+| `7-uranus` | 96 s | A sideways globe, an eccentric Epsilon ring, and seven moons |
+| `8-neptune` | 96 s | The Great Dark Spot, bright cloud jets, and five moons, including Triton with a plume |
+| `9-solar-system` | 96 s | Eight orbiting planets, solar flares, an asteroid belt, stardust, and all 37 moons |
 
-The 24 fps loops layer slower planet motion over an 8-second cycle for details such as moon blinks and star twinkles. In the Solar System scene, Mercury completes two orbits per loop and each other planet completes one. Luna, Io, Europa, and Titan orbit every 24 seconds. The Sun and asteroid belt each repeat every 48 seconds. The 30 fps intro lasts 5.5 seconds and ends on the opening scene.
+The 24 fps loops layer slower planet motion over an 8-second cycle for details such as moon blinks and star twinkles. All nine wallpapers run for 96 seconds. Mercury completes two orbits and one rotation during that time. Each other planet completes one orbit. At a given playback time, both views share the same globe artwork, rotation, cloud motion, ring detail, sunlight and eclipses. All 37 moons keep their orbits and relative sizes in both views. Luna takes 24 seconds, Europa 16, and Io and Titan 8 each. The Sun and asteroid belt each repeat every 48 seconds. The 30 fps intro lasts 5.5 seconds and ends on the opening scene.
 
 ## Preview and change themes
 

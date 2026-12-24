@@ -12,10 +12,11 @@ from __future__ import annotations
 
 from math import atan2, ceil, copysign, cos, exp, hypot, pi, sin, sqrt, tau
 from pathlib import Path
-from statistics import median
-import subprocess as sp
 
 from ..base import FAST_FRAMES, LOOP_FRAMES, RADIUS, PlanetWallpaper
+from ..lighting import RING_BANDS, Sun
+from ..geometry import SYSTEM_FRAMES
+from ..orbits import limb_outline, orbit_frame
 from ..intro import back_out, default_intro_params
 from ..svg import SvgIds, group, oval, path, pts_d, render_cut_grad, strokes
 from ..surface import SurfaceMap, render_eye_pair
@@ -44,11 +45,7 @@ SATURN_BELTS = [
     (176, 5.4, 92, 3.5, 0.30, None),
 ]
 
-# Solo medallion pose: monumental oblate framing matching Jupiter's poster weight
-SOLO_TX = 960.0
-SOLO_TY = 706.0
 SOLO_TILT = -11.0
-SOLO_SCALE = 0.88
 
 # 9 Saturnian moons:
 #   5 major hero moons (Titan, Enceladus, Iapetus, Rhea, Mimas)
@@ -210,15 +207,15 @@ def _saturn_current(
     w_op = 0.34 if wash_attr in ("gold", "storm_rim") else 0.24
     res += path(pts_d(strip), wash_col, w_op)
 
-  if detail == "full":
-    if i not in (0, 9):
-      res += _saturn_curl_accents(project, accents, ph, half, w_slow, pal)
-    if i in (2, 4, 6):
+  if detail in ("full", "orrery"):
+    if i not in (0, 9) or detail == "orrery":
+      res += _saturn_curl_accents(project, accents, ph, half, w_slow, pal, 110 if detail == "full" else 36)
+    if i in (2, 4, 6) or (detail == "orrery" and i in (7, 8)):
       res += _saturn_split_jet(project, travel, limb, ph, half, w_slow, pal)
   return res
 
 
-def _saturn_curl_accents(project, accents, ph: float, half: float, w_slow: float, pal: ThemePalette) -> str:
+def _saturn_curl_accents(project, accents, ph: float, half: float, w_slow: float, pal: ThemePalette, n: int) -> str:
   out = ""
   warm_hi = mix(pal.cut_highlight, pal.gold, 0.36)
   warm_sh = mix(pal.cut_shadow, pal.ridge_dark, 0.28)
@@ -228,7 +225,6 @@ def _saturn_curl_accents(project, accents, ph: float, half: float, w_slow: float
     length = rx * (2.1 + 0.52 * cos(u0 * 0.026 + ph))
     strength = 0.48 + 0.52 * sin(u0 * 0.019 + ph - w_slow)
     outer, inner = [], []
-    n = 110
     for j in range(n + 1):
       t = j / n
       taper = sin(t * pi) ** 1.25
@@ -390,7 +386,7 @@ def _saturn_oval_storm(w_fast: float, cut_url: str, pal: ThemePalette, ids: SvgI
       "</radialGradient>"
   )
   res = defs
-  if detail == "full":
+  if detail in ("full", "orrery"):
     res += _dragon_storm_wake(cx, cy, w_fast, pal, cut_url)
   res += path(pts_d(collar), cut_url, 0.76) + path(pts_d(outer), f"url(#{sid})", 0.96)
 
@@ -449,22 +445,6 @@ def _saturn_oval_storm(w_fast: float, cut_url: str, pal: ThemePalette, ids: SvgI
   return res
 
 
-def _ring_shadow_on_planet(pal: ThemePalette, ids: SvgIds) -> str:
-  """Curved ring shadow across Saturn's cloud tops with sunlit Cassini Division slit."""
-  steps = 72
-  def band(y0: float, y1: float, dy0: float, dy1: float, col: str, op: float) -> str:
-    outer = [(236.0 * cos(pi * j / steps), y1 + dy1 * sin(pi * j / steps)) for j in range(steps + 1)]
-    inner = [(236.0 * cos(pi * j / steps), y0 + dy0 * sin(pi * j / steps)) for j in range(steps + 1)]
-    return path(pts_d(outer + inner[::-1]), col, op)
-
-  # B-ring dense shadow, luminous sunlit Cassini slit, A-ring lighter shadow
-  return (
-      band(16.0, 29.0, 36.0, 41.0, pal.ink, 0.40)
-      + band(29.0, 32.8, 41.0, 42.4, pal.gold, 0.24)
-      + band(32.8, 41.5, 42.4, 45.0, pal.ink, 0.30)
-  )
-
-
 def _ring_band(rx_in: float, rx_out: float, front: bool, color: str, op: float, steps: int = 84) -> str:
   start, end = (0.0, pi) if front else (pi, tau)
   outer = [
@@ -493,6 +473,7 @@ def _saturn_rings(
     pal: ThemePalette,
     ids: SvgIds,
     detail: str,
+    shadow: str,
     ring_scale: float = 1.0,
 ) -> str:
   if ring_scale <= 0:
@@ -502,6 +483,7 @@ def _saturn_rings(
   shimmer = 0.032 * sin(w_slow)
 
   parts: list[str] = []
+  parts.append(strokes(_ring_arc(392, start, end, steps), pal.ink, 3, .68))
   # C ring (Crepe ring — delicate translucent gauze with Colombo inner ripple)
   parts.append(_ring_band(244, 260, front, pal.cut_shadow, 0.22 + shimmer, steps))
   parts.append(_ring_band(260, 274, front, pal.chalk_dark, 0.30 + shimmer, steps))
@@ -619,30 +601,9 @@ def _saturn_rings(
 
   ring_svg = "".join(parts)
 
-  # Analytically curved oblate-cylinder shadow wrapping behind Saturn's left limb
-  if not front:
-    clip_id = ids.i("back_ring_clip")
-    sh_id = ids.i("ring_sh_grad")
-    full_back = _ring_band(242, 387, False, pal.ink, 1.0, steps)
-    sh_op = "0.72" if detail == "full" else "0.48"
-    sh_grad = (
-        f'<linearGradient id="{sh_id}" gradientUnits="userSpaceOnUse" x1="-175" y1="-44" x2="-348" y2="-84">'
-        f'<stop offset="0" stop-color="{pal.ink}" stop-opacity="{sh_op}"/>'
-        f'<stop offset=".72" stop-color="{pal.ink}" stop-opacity="0.42"/>'
-        f'<stop offset="1" stop-color="{pal.ink}" stop-opacity="0"/>'
-        "</linearGradient>"
-    )
-    # Curved elliptical arc mimicking the planet's cylindrical umbra sweeping onto rear-left rings
-    sh_pts = []
-    for j in range(17):
-      t = pi + 0.58 * (j / 16.0)
-      sh_pts.append((RADIUS * 0.99 * cos(t), POLAR_RY * 0.99 * sin(t)))
-    sh_pts.extend([(-396, -108), (-396, -2), (-228, -2)])
-    ring_svg += (
-        sh_grad
-        + f'<clipPath id="{clip_id}">{full_back}</clipPath>'
-        + f'<g clip-path="url(#{clip_id})">{path(pts_d(sh_pts), f"url(#{sh_id})")}</g>'
-    )
+  clip_id = ids.i("front_ring_clip" if front else "back_ring_clip")
+  bands = "".join(_ring_band(lo, hi, front, pal.ink, 1, steps) for lo, hi, _ in RING_BANDS)
+  ring_svg += f'<clipPath id="{clip_id}">{bands}</clipPath><g clip-path="url(#{clip_id})">{shadow}</g>'
 
   if ring_scale != 1.0:
     return group(f"scale({ring_scale:.4f})", ring_svg)
@@ -832,6 +793,7 @@ def _render_moon(
     pal: ThemePalette,
     ids: SvgIds,
     sc: float = 1.0,
+    illumination: str = "",
 ) -> str:
   if sc <= 0:
     return ""
@@ -911,6 +873,8 @@ def _render_moon(
         group(f"rotate({-a})", f'<rect x="-26" y="-26" width="52" height="52" fill="{ids.url("shade")}"/>')
         + strokes(contour_d, f"url(#{rim_id})", 2.4)
     )
+    if illumination:
+      rim_g, lighting = "", ""
     s += rim_g + f'<clipPath id="{mid}"><path d="{contour_d}"/></clipPath><g clip-path="url(#{mid})">{b}{lighting}</g>'
 
   if plume:
@@ -946,6 +910,10 @@ def _render_moon(
       is_minor=is_minor,
       catchlight_r=cr,
   )
+  if illumination:
+    solar_clip = ids.i(f"solar_face{idx}")
+    s += f'<clipPath id="{solar_clip}"><path d="{contour_d}"/></clipPath>'
+    s += f'<g clip-path="url(#{solar_clip})">{group(f"rotate({-a})", illumination)}</g>'
   sc_s = r / 24 if sc == 1 else f"{r / 24 * sc:.4f}"
   return group(f"translate({x} {y}) rotate({a}) scale({sc_s})", s)
 
@@ -958,6 +926,9 @@ class SaturnWallpaper(PlanetWallpaper):
   status = "production"
   subtitle = "Silky oblate belts, swirling polar hexagon, Cassini-split rings & 9 dark-ink moons"
   axial_tilt_deg = SOLO_TILT
+  loop_frames = SYSTEM_FRAMES
+  moon_frames = 3 * LOOP_FRAMES
+  surface_frames = LOOP_FRAMES
   companion_count = len(MOONS)
   companion_order = INTRO_ORDER
   stars = STARS
@@ -968,14 +939,6 @@ class SaturnWallpaper(PlanetWallpaper):
   orrery_orbits_per_loop = 1
   orrery_phase_deg = 38.0
 
-  def render_paper_backing(self, border_px: float = 18.0) -> str:
-    rx_ring = 392.0 + border_px
-    ry_ring = rx_ring * RING_RY_RATIO
-    return (
-        f'<ellipse rx="{RADIUS + border_px:.2f}" ry="{POLAR_RY + border_px:.2f}"/>'
-        f'<ellipse rx="{rx_ring:.2f}" ry="{ry_ring:.2f}"/>'
-    )
-
   def render_body(
       self,
       f_fast: float,
@@ -985,6 +948,8 @@ class SaturnWallpaper(PlanetWallpaper):
       detail: str = "full",
       id_prefix: str = "",
       anim: dict | None = None,
+      illumination: str = "",
+      sun: Sun = Sun(-35, .55),
   ) -> str:
     ids = SvgIds(id_prefix)
     w_slow = tau * f_slow / LOOP_FRAMES
@@ -997,8 +962,9 @@ class SaturnWallpaper(PlanetWallpaper):
     defs = render_cut_grad(palette, ids)
     c_url = ids.url("cut")
 
-    back_ring = _saturn_rings(False, w_slow, w_fast, palette, ids, detail, ring_scale=ring_scale)
-    front_ring = _saturn_rings(True, w_slow, w_fast, palette, ids, detail, ring_scale=ring_scale)
+    globe_shadow, ring_shadow = sun.ring_shadows(RING_RY_RATIO, ring_scale, palette.ink)
+    back_ring = _saturn_rings(False, w_slow, w_fast, palette, ids, detail, ring_shadow, ring_scale=ring_scale)
+    front_ring = _saturn_rings(True, w_slow, w_fast, palette, ids, detail, ring_shadow, ring_scale=ring_scale)
 
     # Warm umber-gold underpainting inside the dark ink silhouette so belts read silky & luminous
     umber = mix(palette.ink, palette.ridge_dark, 0.36)
@@ -1018,7 +984,6 @@ class SaturnWallpaper(PlanetWallpaper):
     )
     inner += _polar_hexagon(w_slow, w_fast, c_url, palette, detail)
     inner += _saturn_oval_storm(w_fast, c_url, palette, ids, detail)
-    inner += _ring_shadow_on_planet(palette, ids)
     inner += (
         f'<radialGradient id="{limb_id}" gradientUnits="userSpaceOnUse" '
         f'cx="0" cy="0" fx="84" fy="-84" r="{RADIUS}">'
@@ -1028,8 +993,8 @@ class SaturnWallpaper(PlanetWallpaper):
         "</radialGradient>"
         + oval(0, 0, RADIUS, f"{POLAR_RY:.2f}", f"url(#{limb_id})")
     )
-    inner += "</g>"
-    return defs + back_ring + inner + front_ring
+    inner += group(f"scale(1 {POLAR_RY / RADIUS:.8f})", illumination + globe_shadow) + "</g>"
+    return defs + back_ring + inner + limb_outline(palette, POLAR_RY) + front_ring
 
   def render_companions(
       self,
@@ -1038,11 +1003,14 @@ class SaturnWallpaper(PlanetWallpaper):
       *,
       anim: dict | None = None,
       id_prefix: str = "",
+      illumination: str = "",
+      moon_lights: list[str] | None = None,
   ) -> str:
     ids = SvgIds(id_prefix)
     w_fast = tau * f_fast / FAST_FRAMES
     return "".join(
-        _render_moon(i, m, w_fast, f_fast, palette, ids, 1.0 if anim is None else anim["sprites"][i])
+        _render_moon(i, m, w_fast, f_fast, palette, ids, 1.0 if anim is None else anim["sprites"][i],
+              moon_lights[i] if moon_lights else illumination)
         for i, m in enumerate(MOONS)
     )
 
@@ -1051,57 +1019,9 @@ class SaturnWallpaper(PlanetWallpaper):
     p["rings"] = max(0.0, back_out((k - 42.0) / 24.0, 1.8))
     return p
 
-  def draw_frame(
-      self,
-      f_fast: float,
-      f_slow: float,
-      palette: ThemePalette,
-      anim: dict | None = None,
-  ) -> bytes:
-    from ..svg import render_medallion_frame
-
-    ids = SvgIds()
-    if anim is not None and anim.get("disc", 1.0) <= 0:
-      return render_medallion_frame(palette, "", "", "", disc_scale=anim["disc"], ids=ids)
-    body = self.render_body(f_fast, f_slow, palette, detail="full", id_prefix="", anim=anim)
-    companions = self.render_companions(f_fast, palette, anim=anim, id_prefix="")
-    stars = self.render_stars(f_fast, palette, anim=anim)
-    dy = 0.0 if anim is None else anim["dy"]
-    pt = f"translate({SOLO_TX:g} {SOLO_TY + dy:.2f}) rotate({SOLO_TILT:g}) scale({SOLO_SCALE:g})"
-    return render_medallion_frame(
-        palette,
-        body,
-        companions,
-        stars,
-        planet_transform=pt,
-        disc_scale=None if anim is None else anim["disc"],
-        ids=ids,
-    )
+  def draw_frame(self, f_fast: float, f_slow: float, palette: ThemePalette, anim: dict | None = None) -> bytes:
+    return orbit_frame(self, MOONS, f_fast, f_slow, palette, anim)
 
   def verify_extra(self, video_path: Path) -> None:
-    """Measure decoded RGB continuity across both 8 s handoffs for rings, polar hex, and Enceladus plume."""
-    def check_crop(name: str, crop: str, width: int, height: int, *, abs_tol: float = 0.0) -> None:
-      size = width * height * 3
-      pixels = sp.check_output([
-          "ffmpeg", "-v", "error", "-i", str(video_path), "-vf",
-          f"crop={crop}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
-      ])
-      if len(pixels) != self.loop_frames * size:
-        raise ValueError(f"Expected {self.loop_frames} decoded frames for {name}")
-
-      def change(k: int) -> float:
-        a = ((k - 1) % self.loop_frames) * size
-        b = (k % self.loop_frames) * size
-        return sum(abs(pixels[a + i] - pixels[b + i]) for i in range(0, size, 3)) / (size // 3)
-
-      for k in range(0, self.loop_frames, self.fast_frames):
-        nearby = median(change(k + j) for j in range(-5, 6) if j)
-        step = change(k)
-        print(f"Saturn {name} RGB change at frame {k} {step:.3f}, nearby median {nearby:.3f}")
-        ratio_ok = nearby > 0 and 0.75 <= step / nearby <= 1.25
-        abs_ok = abs_tol > 0 and abs(step - nearby) <= abs_tol
-        if not (ratio_ok or abs_ok):
-          raise ValueError(f"Saturn {name} hesitates or jumps at frame {k} ({step:.3f} vs {nearby:.3f})")
-
-    check_crop("Ring/Belt", "400:220:2040:1240", 400, 220, abs_tol=0.30)
-    check_crop("Enceladus Plume", "160:160:1390:920", 160, 160)
+    from ..verify import check_orbit_video
+    check_orbit_video(self, video_path)

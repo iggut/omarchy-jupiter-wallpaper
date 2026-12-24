@@ -1,0 +1,15 @@
+#!/bin/bash
+set -euo pipefail
+src=$(realpath "${1:?Provide an OWE v0.2.20 source directory}")
+cd "$(dirname "$0")/.."
+[[ $(git -C "$src" rev-parse HEAD) == 3303a8510196e18fbcdc81d09a49703d8f18c755 ]] || exit 1
+if ! git -C "$src" apply --reverse --check "$PWD/live/owe.patch" 2>/dev/null; then
+  git -C "$src" apply "$PWD/live/owe.patch"
+fi
+cp live/camera.h live/solar.h "$src/src/common/"
+PYTHONPATH=. python live/generate.py >"$src/src/common/layout.h"
+python -c 'import json;print(json.dumps(open("live/camera.glsl").read()))' >"$src/src/common/shader.inc"
+if [[ ! -f "$src/build/build.ninja" ]]; then
+  uvx meson setup "$src/build" "$src" --buildtype=release
+fi
+ninja -C "$src/build" src/daemon/owed src/render/owe-render

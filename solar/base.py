@@ -33,6 +33,7 @@ class PlanetWallpaper(ABC):
   # Medallion pose & stars
   fast_frames: int = FAST_FRAMES
   loop_frames: int = LOOP_FRAMES
+  moon_frames: int = 0
   axial_tilt_deg: float = -9.0
   stars: tuple[tuple[float, float, float], ...] = ()
   companion_count: int = 0
@@ -44,6 +45,11 @@ class PlanetWallpaper(ABC):
   orrery_orbit_ry: float = 42.0
   orrery_orbits_per_loop: int = 1
   orrery_phase_deg: float = 0.0
+
+  @property
+  def surface_frames(self) -> int:
+    """Native frame units per turn, scaled by geometry.surface_frame."""
+    return self.loop_frames
 
   @abstractmethod
   def render_body(
@@ -68,10 +74,6 @@ class PlanetWallpaper(ABC):
   ) -> str:
     return ""
 
-  def render_paper_backing(self, border_px: float = 18.0) -> str:
-    """Return unstyled SVG geometry outlining the planet (and rings) for the Solar System silhouette."""
-    return f'<circle r="{RADIUS + border_px:.2f}"/>'
-
   def render_stars(
       self,
       f_fast: float,
@@ -89,6 +91,10 @@ class PlanetWallpaper(ABC):
         out.append(render_star(x, y, r, w, i, palette.ink, scale_mult=ss))
     return "".join(out)
 
+  def solo_layers(self, fast, slow, palette, anim):
+    return (self.render_body(fast, slow, palette, anim=anim),
+            self.render_companions(fast, palette, anim=anim))
+
   def draw_frame(
       self,
       f_fast: float,
@@ -100,8 +106,7 @@ class PlanetWallpaper(ABC):
     ids = SvgIds()
     if anim is not None and anim.get("disc", 1.0) <= 0:
       return render_medallion_frame(palette, "", "", "", disc_scale=anim["disc"], ids=ids)
-    body = self.render_body(f_fast, f_slow, palette, detail="full", id_prefix="", anim=anim)
-    companions = self.render_companions(f_fast, palette, anim=anim, id_prefix="")
+    body, companions = self.solo_layers(f_fast, f_slow, palette, anim)
     stars = self.render_stars(f_fast, palette, anim=anim)
     dy = 0.0 if anim is None else anim["dy"]
     pt = (

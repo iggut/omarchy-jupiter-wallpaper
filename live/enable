@@ -1,0 +1,20 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+dst="$HOME/.local/lib/omarchy-solar"
+unit="$HOME/.config/systemd/user/owed.service.d"
+src=${1:?Specify the OWE build directory}
+[[ $(/usr/bin/owe --version) == 'owe 0.2.20' ]] || exit 1
+install -d "$dst" "$unit"
+for file in "$src/src/daemon/owed" "$src/src/render/owe-render" live/launch; do
+  name=${file##*/}
+  install -m755 "$file" "$dst/$name.new"
+  mv -f "$dst/$name.new" "$dst/$name"
+done
+cat > "$unit/solar-camera.conf" <<'UNIT'
+[Service]
+ExecStart=
+ExecStart=%h/.local/lib/omarchy-solar/launch
+UNIT
+systemctl --user daemon-reload
+systemctl --user restart owed.service

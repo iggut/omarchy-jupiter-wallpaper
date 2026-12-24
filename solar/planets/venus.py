@@ -1,7 +1,7 @@
 """Venus — hypnotic retrograde Venetian-marble cloud deck & S-shaped polar dipole.
 
 Features (matching Jupiter's flat-cutout + dry-brush standard):
-- 9 continuous retrograde (westward) spherical-projected ``url(#cut)`` cloud
+- 11 continuous retrograde (westward) spherical-projected ``url(#cut)`` cloud
   ribbons with faster equatorial super-rotation, liquid Kelvin-Helmholtz wave
   hooks, counter-eddies, and ``n=115`` tapered curl accents.
 - Dark UV-absorber amber/umber shear ribbons and luminous golden cloud-crest
@@ -17,11 +17,11 @@ from __future__ import annotations
 
 from math import ceil, copysign, cos, exp, pi, sin, sqrt, tau
 from pathlib import Path
-from statistics import median
-import subprocess as sp
 
+from ..geometry import SYSTEM_FRAMES
+from ..orbits import orbit_frame
 from ..base import FAST_FRAMES, LOOP_FRAMES, RADIUS, PlanetWallpaper
-from ..svg import SvgIds, group, oval, path, pts_d, render_cut_grad
+from ..svg import SvgIds, oval, path, pts_d, render_cut_grad
 from ..surface import limb_shading_svg
 from ..theme import ThemePalette, mix
 
@@ -34,7 +34,7 @@ STARS = (
     (1176, 574, 3.6),
 )
 
-# latitude height, half width, arc travelled per 16s loop (retrograde < 0; faster near equator!), phase, amp, wash attr
+# latitude height, half width, arc travelled per turn (retrograde < 0; faster near equator!), phase, amp, wash attr
 VENUS_BELTS = [
     (-186, 3.6, -88, 0.7, 0.42, "gold"),
     (-160, 7.0, -110, 2.2, 0.68, "peach"),
@@ -45,6 +45,8 @@ VENUS_BELTS = [
     (52, 10.2, -142, 2.6, 0.84, "peach"),
     (94, 9.2, -120, 0.4, 0.68, "gold"),
     (138, 7.6, -98, 3.9, 0.50, None),
+    (166, 5.9, -92, 2.2, 0.43, 'peach'),
+    (192, 3.5, -78, 4.1, 0.31, 'gold'),
 ]
 
 
@@ -185,7 +187,7 @@ def _polar_collar_dipole(w_slow: float, w_fast: float, cut_url: str, pal: ThemeP
       + path(pts_d(collar), col_dark, 0.54)
   )
 
-  # 2 revolving eye rolls creating the iconic Venetian S-dipole twist (180 deg / 16 s, seamless)
+  # 2 revolving eye rolls creating the iconic Venetian S-dipole twist (180 deg per turn, seamless)
   rolls = (
       (0.0 - 0.5 * w_slow, 24.0, 0.65, 10.0, 2.4),
       (pi - 0.5 * w_slow, 24.0, 0.65, 10.0, 2.4),
@@ -241,6 +243,8 @@ class VenusWallpaper(PlanetWallpaper):
   title = "Venus"
   status = "production"
   subtitle = "Hypnotic retrograde Venetian-marble clouds & S-shaped polar dipole"
+  loop_frames = SYSTEM_FRAMES
+  surface_frames = LOOP_FRAMES
   axial_tilt_deg = 6.0
   stars = STARS
 
@@ -270,7 +274,7 @@ class VenusWallpaper(PlanetWallpaper):
     inner = f'<clipPath id="{ball_id}"><circle r="{RADIUS}"/></clipPath><g clip-path="url(#{ball_id})">'
     inner += oval(0, 0, RADIUS + 3, RADIUS + 3, palette.ink)
     inner += (
-        f'<radialGradient id="{ids.i("vbase")}" gradientUnits="userSpaceOnUse" cx="72" cy="-96" r="250">'
+        f'<radialGradient id="{ids.i("vbase")}" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="250">'
         f'<stop offset="0" stop-color="{umber}" stop-opacity="0.72"/>'
         f'<stop offset=".70" stop-color="{palette.ink}" stop-opacity="0.90"/>'
         f'<stop offset="1" stop-color="{palette.ink}"/>'
@@ -279,45 +283,12 @@ class VenusWallpaper(PlanetWallpaper):
     )
     inner += "".join(_venus_current(i, w_slow, c_url, palette, detail) for i in range(len(VENUS_BELTS)))
     inner += _polar_collar_dipole(w_slow, w_fast, c_url, palette, detail)
-    # Dense sulfuric upper-right atmospheric scattering glow
-    inner += (
-        f'<radialGradient id="{ids.i("vglow")}" gradientUnits="userSpaceOnUse" cx="76" cy="-120" r="245">'
-        f'<stop offset="0" stop-color="{palette.sun_core}" stop-opacity=".36"/>'
-        f'<stop offset=".52" stop-color="{palette.gold}" stop-opacity=".15"/>'
-        f'<stop offset="1" stop-color="{palette.peach}" stop-opacity="0"/>'
-        "</radialGradient>"
-        + oval(0, 0, RADIUS, RADIUS, ids.url("vglow"))
-    )
-    if detail == "full":
-      inner += group(
-          "rotate(-22)",
-          f'<circle r="{RADIUS - 2}" fill="none" stroke="{palette.sun_core}" stroke-width="4.5" '
-          'stroke-dasharray="300 1200" stroke-dashoffset="-150" stroke-linecap="round" stroke-opacity="0.62"/>',
-      )
-    inner += limb_shading_svg(RADIUS, palette, ids, "limb", max_op=0.62)
+    inner += limb_shading_svg(RADIUS, palette, ids, "limb", max_op=0.62, centered=True)
     return p + inner + "</g>"
 
+  def draw_frame(self, f_fast, f_slow, palette, anim=None):
+    return orbit_frame(self, (), f_fast, f_slow, palette, anim)
+
   def verify_extra(self, video_path: Path) -> None:
-    def check_crop(name: str, crop: str, width: int, height: int, abs_tol: float = 0.30) -> None:
-      size = width * height * 3
-      pixels = sp.check_output([
-          "ffmpeg", "-v", "error", "-i", str(video_path), "-vf",
-          f"crop={crop}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
-      ])
-      if len(pixels) != self.loop_frames * size:
-        raise ValueError(f"Expected {self.loop_frames} decoded frames for {name}")
-
-      def change(k: int) -> float:
-        a = ((k - 1) % self.loop_frames) * size
-        b = (k % self.loop_frames) * size
-        return sum(abs(pixels[a + i] - pixels[b + i]) for i in range(0, size, 3)) / (size // 3)
-
-      for k in range(0, self.loop_frames, self.fast_frames):
-        nearby = median(change(k + j) for j in range(-5, 6) if j)
-        step = change(k)
-        print(f"Venus {name} RGB change at frame {k} {step:.3f}, nearby median {nearby:.3f}")
-        if not ((nearby > 0 and 0.75 <= step / nearby <= 1.25) or abs(step - nearby) <= abs_tol):
-          raise ValueError(f"Venus {name} hesitates or jumps at frame {k} ({step:.3f} vs {nearby:.3f})")
-
-    check_crop("Y-Chevron", "480:220:1680:1240", 480, 220)
-    check_crop("Polar Collar", "340:140:1760:1060", 340, 140)
+    from ..verify import check_orbit_video
+    check_orbit_video(self, video_path)

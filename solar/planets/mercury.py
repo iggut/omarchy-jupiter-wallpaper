@@ -1,7 +1,7 @@
 """Mercury — world-class cratered iron-silicate world with sweeping sodium tail.
 
 Features (matching Jupiter's flat-cutout + dry-brush standard):
-- Continuous 360-degree 16 s eastward rotation via 3D unit-sphere
+- Continuous 360-degree 96 s eastward rotation via 3D unit-sphere
   ``SphereSurface`` with exact horizon clipping (zero chords or bowties).
 - Callisto-grade multi-ring basins: Caloris Planitia (with radial Pantheon
   Fossae troughs), Rembrandt & Beethoven basins.
@@ -18,10 +18,10 @@ from __future__ import annotations
 
 from math import cos, pi, sin, tau
 from pathlib import Path
-from statistics import median
-import subprocess as sp
 
-from ..base import FAST_FRAMES, LOOP_FRAMES, RADIUS, PlanetWallpaper
+from ..orbits import orbit_frame
+from ..geometry import SYSTEM_FRAMES
+from ..base import FAST_FRAMES, RADIUS, PlanetWallpaper
 from ..svg import SvgIds, group, oval, path, pts_d, render_cut_grad
 from ..surface import SphereSurface, limb_shading_svg
 from ..theme import ThemePalette, mix
@@ -245,7 +245,7 @@ class MercuryWallpaper(PlanetWallpaper):
   title = "Mercury"
   status = "production"
   subtitle = "Caloris & Pantheon Fossae, Discovery Rupes scarps, ray craters & sodium tail"
-  loop_frames = 3 * LOOP_FRAMES
+  loop_frames = SYSTEM_FRAMES
   axial_tilt_deg = -4.0
   stars = STARS
 
@@ -264,6 +264,7 @@ class MercuryWallpaper(PlanetWallpaper):
       detail: str = "full",
       id_prefix: str = "",
       anim: dict | None = None,
+      solar_lighting: bool = False,
   ) -> str:
     ids = SvgIds(id_prefix)
     w_slow = tau * f_slow / self.loop_frames
@@ -273,8 +274,9 @@ class MercuryWallpaper(PlanetWallpaper):
     regolith_hi = mix(palette.chalk_dark, palette.slate_2, 0.36)
     inner = f'<clipPath id="{ball_id}"><circle r="{RADIUS}"/></clipPath><g clip-path="url(#{ball_id})">'
     inner += oval(0, 0, RADIUS + 3, RADIUS + 3, palette.ink)
+    lighting_origin = 'cx="0" cy="0"' if solar_lighting else 'cx="70" cy="-90"'
     inner += (
-        f'<radialGradient id="{ids.i("mreg")}" gradientUnits="userSpaceOnUse" cx="70" cy="-90" r="248">'
+        f'<radialGradient id="{ids.i("mreg")}" gradientUnits="userSpaceOnUse" {lighting_origin} r="248">'
         f'<stop offset="0" stop-color="{regolith_hi}" stop-opacity=".68"/>'
         f'<stop offset=".68" stop-color="{palette.ink}" stop-opacity=".86"/>'
         f'<stop offset="1" stop-color="{palette.ink}"/>'
@@ -282,7 +284,7 @@ class MercuryWallpaper(PlanetWallpaper):
         + oval(0, 0, RADIUS, RADIUS, ids.url("mreg"))
     )
     inner += _mercury_surface(w_slow, palette, detail)
-    if detail == "full":
+    if detail == "full" and not solar_lighting:
       glint = _q(0.68 + 0.18 * sin(w_fast))
       corona_op = _q(0.28 + 0.12 * cos(w_fast))
       inner += group(
@@ -292,59 +294,12 @@ class MercuryWallpaper(PlanetWallpaper):
           f'<circle r="{RADIUS - 2}" fill="none" stroke="{palette.sun_mid}" stroke-width="5" '
           f'stroke-dasharray="290 1200" stroke-dashoffset="-145" stroke-linecap="round" stroke-opacity="{glint:.3f}"/>',
       )
-    inner += limb_shading_svg(RADIUS, palette, ids, "limb", max_op=0.72)
+    inner += limb_shading_svg(RADIUS, palette, ids, "limb", max_op=0.72, centered=solar_lighting)
     return p + inner + "</g>"
 
-  def draw_frame(
-      self,
-      f_fast: float,
-      f_slow: float,
-      palette: ThemePalette,
-      anim: dict | None = None,
-  ) -> bytes:
-    from ..svg import render_medallion_frame
-
-    ids = SvgIds()
-    if anim is not None and anim.get("disc", 1.0) <= 0:
-      return render_medallion_frame(palette, "", "", "", disc_scale=anim["disc"], ids=ids)
-    w_fast = tau * f_fast / FAST_FRAMES
-    tail = _sodium_tail(w_fast, f_fast, palette, ids)
-    body = self.render_body(f_fast, f_slow, palette, detail="full", id_prefix="", anim=anim)
-    stars = self.render_stars(f_fast, palette, anim=anim)
-    dy = 0.0 if anim is None else anim["dy"]
-    pt = f"translate(960 {743 + dy:.2f}) rotate({self.axial_tilt_deg:g})"
-    medallion_svg = tail + group(pt, body)
-    return render_medallion_frame(
-        palette,
-        "",
-        "",
-        stars,
-        medallion_content_svg=medallion_svg,
-        disc_scale=None if anim is None else anim["disc"],
-        ids=ids,
-    )
+  def draw_frame(self, f_fast, f_slow, palette, anim=None):
+    return orbit_frame(self, (), f_fast, f_slow, palette, anim, tail=_sodium_tail)
 
   def verify_extra(self, video_path: Path) -> None:
-    def check_crop(name: str, crop: str, width: int, height: int, abs_tol: float = 0.30) -> None:
-      size = width * height * 3
-      pixels = sp.check_output([
-          "ffmpeg", "-v", "error", "-i", str(video_path), "-vf",
-          f"crop={crop}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
-      ])
-      if len(pixels) != self.loop_frames * size:
-        raise ValueError(f"Expected {self.loop_frames} decoded frames for {name}")
-
-      def change(k: int) -> float:
-        a = ((k - 1) % self.loop_frames) * size
-        b = (k % self.loop_frames) * size
-        return sum(abs(pixels[a + i] - pixels[b + i]) for i in range(0, size, 3)) / (size // 3)
-
-      for k in range(0, self.loop_frames, self.fast_frames):
-        nearby = median(change(k + j) for j in range(-5, 6) if j)
-        step = change(k)
-        print(f"Mercury {name} RGB change at frame {k} {step:.3f}, nearby median {nearby:.3f}")
-        if not ((nearby > 0 and 0.75 <= step / nearby <= 1.25) or abs(step - nearby) <= abs_tol):
-          raise ValueError(f"Mercury {name} hesitates or jumps at frame {k} ({step:.3f} vs {nearby:.3f})")
-
-    check_crop("Caloris/Surface", "420:260:1700:1140", 420, 260)
-    check_crop("Sodium Tail", "260:220:1320:1120", 260, 220)
+    from ..verify import check_orbit_video
+    check_orbit_video(self, video_path)

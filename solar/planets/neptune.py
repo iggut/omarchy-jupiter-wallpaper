@@ -9,8 +9,8 @@ Features (matching Jupiter's flat-cutout + dry-brush standard):
   slivers, 4 internal eddy rolls deforming 10 staggered-lifetime cobalt/periwinkle/
   frost spiral ribbons (8 s fast clock), sunlit rim highlight, and 4 feathery
   wind-sheared companion cirrus ribbons.
-- Sculpted Scooter teardrop + wake (2 rev / 16 s) and swirling Dark Spot 2.
-- 4 clumpy Adams ring arcs drifting along the ring ellipse (16 s slow clock).
+- Sculpted Scooter teardrop + wake (one circuit per turn) and swirling Dark Spot 2.
+- 4 clumpy Adams ring arcs drifting along the ring ellipse (surface clock).
 - 5 dark-ink grounded moons: Triton (reticulated cantaloupe terrain, scalloped
   nitrogen cap with dark streaks & billowing dark-and-icy geyser plume), boxy
   Proteus (terraced Pharos crater), Nereid, Larissa & Galatea.
@@ -20,18 +20,18 @@ from __future__ import annotations
 
 from math import atan2, ceil, copysign, cos, exp, hypot, pi, sin, sqrt, tau
 from pathlib import Path
-from statistics import median
-import subprocess as sp
 
-from ..base import FAST_FRAMES, LOOP_FRAMES, RADIUS, PlanetWallpaper
+from ..geometry import SYSTEM_FRAMES
+from ..orbits import limb_outline, orbit_frame
+from ..base import FAST_FRAMES, RADIUS, PlanetWallpaper
 from ..svg import SvgIds, group, oval, path, pts_d, render_cut_grad, strokes
-from ..surface import SurfaceMap, limb_shading_svg, render_eye_pair
+from ..surface import SurfaceMap, limb_shading_svg, render_eye_pair, rotating_cloud
 from ..theme import ThemePalette, mix
 
 GDS_CX = -44.0
 GDS_CY = -18.0
 
-# latitude height, half width, arc travelled per 16s loop, phase, amplitude, wash attr
+# latitude height, half width, arc travelled per turn, phase, amplitude, wash attr
 NEPTUNE_BELTS = [
     (-182, 3.6, 116, 0.5, 0.45, "periwinkle"),
     (-150, 7.8, 148, 2.2, 0.78, "blue"),
@@ -41,6 +41,10 @@ NEPTUNE_BELTS = [
     (36, 10.6, 156, 5.2, 0.88, "blue"),
     (86, 8.8, 138, 2.4, 0.68, "ice"),
     (136, 6.4, 120, 0.9, 0.48, None),
+]
+ORRERY_BELTS = NEPTUNE_BELTS + [
+    (168, 5.7, 104, 3.2, 0.44, 'blue'),
+    (195, 3.4, 92, 4.7, 0.35, 'periwinkle'),
 ]
 
 # 5 Neptunian moons: Triton (hero + plume), Proteus (boxy Pharos), Nereid, Larissa, Galatea
@@ -117,7 +121,7 @@ def _major_contour(name: str) -> str:
 
 
 def _neptune_current(i: int, w_slow: float, w_fast: float, cut_url: str, pal: ThemePalette, detail: str) -> str:
-  height, half, travel, ph, amp, wash_attr = NEPTUNE_BELTS[i]
+  height, half, travel, ph, amp, wash_attr = (ORRERY_BELTS if detail == "orrery" else NEPTUNE_BELTS)[i]
   rho = sqrt(max(1.0, RADIUS**2 - height**2))
   limb = pi * rho / 2.0
   rolls = []
@@ -359,7 +363,7 @@ def _great_dark_spot(w_slow: float, w_fast: float, pal: ThemePalette, ids: SvgId
     strength = 1.0 - cos(pi * age) ** 6
     start = launch - tau * age * rate
     swirls += ribbon(start, sweep, r0, r1, width * strength, tint, alpha * strength, launch)
-  # Core counter-rotating eye ribbons (calm 24 s inner cobalt/frost vortex depth)
+  # Core counter-rotating eye ribbons (calm inner cobalt/frost vortex depth)
   swirls += ribbon(-w_slow + 0.4, 7.6, 22.0, 2.2, 2.6, pal.slate_2, 0.92, 1.4)
   swirls += ribbon(-w_slow + 2.6, 6.4, 18.0, 2.6, 2.0, pal.periwinkle, 0.92, 0.5)
   swirls += ribbon(-w_slow + 4.2, 4.4, 11.5, 1.2, 1.6, pal.frost, 0.92, 2.1)
@@ -412,13 +416,14 @@ def _great_dark_spot(w_slow: float, w_fast: float, pal: ThemePalette, ids: SvgId
         shb.append((px - nx * hh * 0.9 - 1.2, py - ny * hh * 0.6 + 2.4))
       cirrus += path(pts_d(sht + shb[::-1]), pal.ink, 0.28)
       cirrus += path(pts_d(top + bot[::-1]), col, op)
-  return group(f"translate({cx:.2f} {cy:.2f})", vortex + cirrus)
+  storm = group(f"translate({cx:.2f} {cy:.2f})", vortex + cirrus)
+  return rotating_cloud(storm, w_slow, GDS_CX, GDS_CY) if detail == "orrery" else storm
 
 
 def _scooter_and_ds2(w_slow: float, w_fast: float, pal: ThemePalette, detail: str) -> str:
   if detail != "full":
     return ""
-  # The Scooter: sculpted bright methane teardrop with wispy shear wake (1 rev / 24 s)
+  # The Scooter: sculpted bright methane teardrop with wispy shear wake (one circuit per turn)
   sx = ((240.0 + 480.0 * (w_slow / tau)) % 480.0) - 240.0
   s_fade = max(0.0, 1.0 - (abs(sx) / 212.0) ** 2.4)
   out = ""
@@ -468,7 +473,7 @@ def _scooter_and_ds2(w_slow: float, w_fast: float, pal: ThemePalette, detail: st
 def _adams_ring_arcs(front: bool, w_slow: float, w_fast: float, pal: ThemePalette, detail: str) -> str:
   if detail != "full":
     return ""
-  # 4 named clumpy Adams ring arcs (Liberté, Égalité, Fraternité, Courage) orbiting smoothly 1 rev / 16 s
+  # 4 named clumpy Adams ring arcs (Liberté, Égalité, Fraternité, Courage) orbiting smoothly one circuit per turn
   arcs_spec = (
       (0.18, 0.34, 1.0),
       (0.66, 0.24, 0.86),
@@ -622,7 +627,7 @@ def _neptune_moon_map(name: str, rot: float, pal: ThemePalette) -> str:
   return "".join(m.ink)
 
 
-def _render_moon(idx: int, spec, w_fast: float, f_fast: float, pal: ThemePalette, ids: SvgIds, sc: float = 1.0) -> str:
+def _render_moon(idx: int, spec, w_fast: float, f_fast: float, pal: ThemePalette, ids: SvgIds, sc: float = 1.0, illumination: str = "") -> str:
   if sc <= 0:
     return ""
   x, y, r, a, ovec, kind, name = spec
@@ -673,6 +678,8 @@ def _render_moon(idx: int, spec, w_fast: float, f_fast: float, pal: ThemePalette
       group(f"rotate({-a})", f'<rect x="-26" y="-26" width="52" height="52" fill="{ids.url("shade")}"/>')
       + strokes(cd, f"url(#{rim_id})", 2.4)
   )
+  if illumination:
+    rim_g, lighting = "", ""
   s += rim_g + f'<clipPath id="{mid}"><path d="{cd}"/></clipPath><g clip-path="url(#{mid})">{terrain}{lighting}</g>'
   if plume:
     s = plume + s
@@ -693,6 +700,8 @@ def _render_moon(idx: int, spec, w_fast: float, f_fast: float, pal: ThemePalette
       iris_color=tint, iris_opacity=iris_op,
       gaze_x=gx, gaze_y=gy, is_minor=is_minor, catchlight_r=cr,
   )
+  if illumination:
+    s += f'<g clip-path="url(#{mid})">{group(f"rotate({-a})", illumination)}</g>'
   sc_s = r / 24 if sc == 1 else f"{r / 24 * sc:.4f}"
   return group(f"translate({x} {y}) rotate({a}) scale({sc_s})", s)
 
@@ -704,7 +713,9 @@ class NeptuneWallpaper(PlanetWallpaper):
   title = "Neptune"
   status = "production"
   subtitle = "Supersonic cobalt jets, GRS-grade Great Dark Spot, Scooter & Triton plume"
-  loop_frames = 3 * FAST_FRAMES
+  loop_frames = SYSTEM_FRAMES
+  moon_frames = 6 * FAST_FRAMES
+  surface_frames = 3 * FAST_FRAMES
   axial_tilt_deg = -16.0
   companion_count = len(MOONS)
   companion_order = INTRO_ORDER
@@ -716,6 +727,9 @@ class NeptuneWallpaper(PlanetWallpaper):
   orrery_orbits_per_loop = 1
   orrery_phase_deg = 96.0
 
+  def draw_frame(self, f_fast: float, f_slow: float, palette: ThemePalette, anim: dict | None = None) -> bytes:
+    return orbit_frame(self, MOONS, f_fast, f_slow, palette, anim)
+
   def render_body(
       self,
       f_fast: float,
@@ -725,15 +739,16 @@ class NeptuneWallpaper(PlanetWallpaper):
       detail: str = "full",
       id_prefix: str = "",
       anim: dict | None = None,
+      illumination: str = "",
   ) -> str:
     ids = SvgIds(id_prefix)
-    w_slow = tau * f_slow / self.loop_frames
+    w_slow = tau * f_slow / self.surface_frames
     w_fast = tau * f_fast / FAST_FRAMES
     ball_id = ids.i("ball")
     p = render_cut_grad(palette, ids)
     c_url = ids.url("cut")
-    back_arcs = _adams_ring_arcs(False, w_slow, w_fast, palette, detail)
-    front_arcs = _adams_ring_arcs(True, w_slow, w_fast, palette, detail)
+    back_arcs = _adams_ring_arcs(False, w_slow, w_fast, palette, "full")
+    front_arcs = _adams_ring_arcs(True, w_slow, w_fast, palette, "full")
 
     inner = f'<clipPath id="{ball_id}"><circle r="{RADIUS}"/></clipPath><g clip-path="url(#{ball_id})">'
     inner += oval(0, 0, RADIUS + 3, RADIUS + 3, palette.ink)
@@ -745,12 +760,12 @@ class NeptuneWallpaper(PlanetWallpaper):
         "</radialGradient>"
         + oval(0, 0, RADIUS, RADIUS, ids.url("nhaze"))
     )
-    inner += "".join(_neptune_current(i, w_slow, w_fast, c_url, palette, detail) for i in range(len(NEPTUNE_BELTS)))
+    inner += "".join(_neptune_current(i, w_slow, w_fast, c_url, palette, detail) for i in range(len(ORRERY_BELTS if detail == "orrery" else NEPTUNE_BELTS)))
     inner += _great_dark_spot(w_slow, w_fast, palette, ids, detail)
-    inner += _scooter_and_ds2(w_slow, w_fast, palette, detail)
+    inner += _scooter_and_ds2(w_slow, w_fast, palette, "full")
     inner += limb_shading_svg(RADIUS, palette, ids, "limb", max_op=0.68)
-    inner += "</g>"
-    return p + back_arcs + inner + front_arcs
+    inner += illumination + "</g>"
+    return p + back_arcs + inner + limb_outline(palette) + front_arcs
 
   def render_companions(
       self,
@@ -759,35 +774,16 @@ class NeptuneWallpaper(PlanetWallpaper):
       *,
       anim: dict | None = None,
       id_prefix: str = "",
+      moon_lights: list[str] | None = None,
   ) -> str:
     ids = SvgIds(id_prefix)
     w_fast = tau * f_fast / FAST_FRAMES
     return "".join(
-        _render_moon(i, m, w_fast, f_fast, palette, ids, 1.0 if anim is None else anim["sprites"][i])
+        _render_moon(i, m, w_fast, f_fast, palette, ids, 1.0 if anim is None else anim["sprites"][i],
+                     moon_lights[i] if moon_lights else "")
         for i, m in enumerate(MOONS)
     )
 
   def verify_extra(self, video_path: Path) -> None:
-    def check_crop(name: str, crop: str, width: int, height: int, abs_tol: float = 0.30) -> None:
-      size = width * height * 3
-      pixels = sp.check_output([
-          "ffmpeg", "-v", "error", "-i", str(video_path), "-vf",
-          f"crop={crop}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
-      ])
-      if len(pixels) != self.loop_frames * size:
-        raise ValueError(f"Expected {self.loop_frames} decoded frames for {name}")
-
-      def change(k: int) -> float:
-        a = ((k - 1) % self.loop_frames) * size
-        b = (k % self.loop_frames) * size
-        return sum(abs(pixels[a + i] - pixels[b + i]) for i in range(0, size, 3)) / (size // 3)
-
-      for k in range(0, self.loop_frames, self.fast_frames):
-        nearby = median(change(k + j) for j in range(-5, 6) if j)
-        step = change(k)
-        print(f"Neptune {name} RGB change at frame {k} {step:.3f}, nearby median {nearby:.3f}")
-        if not ((nearby > 0 and 0.75 <= step / nearby <= 1.25) or abs(step - nearby) <= abs_tol):
-          raise ValueError(f"Neptune {name} hesitates or jumps at frame {k} ({step:.3f} vs {nearby:.3f})")
-
-    check_crop("Great Dark Spot", "340:200:1660:1240", 340, 200)
-    check_crop("Triton Plume", "180:180:1360:780", 180, 180)
+    from ..verify import check_orbit_video
+    check_orbit_video(self, video_path)

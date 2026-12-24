@@ -1,7 +1,7 @@
 """Earth — world-class ocean world with 3D rotating continents, aurora & hero Luna.
 
 Features (matching Jupiter's flat-cutout + dry-brush standard):
-- Continuous 360-degree 16 s eastward rotation via 3D unit-sphere
+- Continuous 360-degree 24 s eastward rotation via 3D unit-sphere
   ``SphereSurface`` with exact horizon clipping (zero chords or bowties).
 - Detailed stylized continents (Americas, Greenland, Europe, Africa, Asia,
   India, SE Asia, Australia, Madagascar, Japan, UK, Indonesia, New Zealand) with
@@ -18,11 +18,11 @@ Features (matching Jupiter's flat-cutout + dry-brush standard):
 
 from __future__ import annotations
 
-from math import cos, pi, radians, sin, sqrt, tau
+from math import cos, pi, radians, sin, tau
 from pathlib import Path
-from statistics import median
-import subprocess as sp
 
+from ..geometry import SYSTEM_FRAMES
+from ..orbits import orbit_frame
 from ..base import FAST_FRAMES, LOOP_FRAMES, RADIUS, PlanetWallpaper
 from ..svg import SvgIds, group, oval, path, pts_d, render_cut_grad, strokes
 from ..surface import SphereSurface, SurfaceMap, limb_shading_svg, render_eye_pair
@@ -239,7 +239,7 @@ def _spiral_cyclone(lon0_deg: float, lat_deg: float, deg_r: float, w_slow: float
   ]
   m.line(tail_knots, 10.5, pal.frost, 0.56 * fade, steps=4)
   m.line([(lo + 0.5, la + 0.8) for lo, la in tail_knots], 5.6, pal.catchlight, 0.70 * fade, steps=4)
-  # 6 symmetric alternating hurricane arms rotating calmly (2 rev / 48 s = 3x slower)
+  # 6 symmetric alternating hurricane arms rotating calmly (two turns per rotation)
   for k in range(6):
     arm = tau * k / 6.0
     knots = []
@@ -326,7 +326,8 @@ class EarthWallpaper(PlanetWallpaper):
   title = "Earth"
   status = "production"
   subtitle = "3D rotating continents, Arctic ice cap, city lights, cyclones, aurora & Luna"
-  loop_frames = 3 * LOOP_FRAMES
+  loop_frames = SYSTEM_FRAMES
+  moon_frames = surface_frames = 3 * LOOP_FRAMES
   axial_tilt_deg = -23.4
   companion_count = 1
   companion_order = (0,)
@@ -349,7 +350,7 @@ class EarthWallpaper(PlanetWallpaper):
       anim: dict | None = None,
   ) -> str:
     ids = SvgIds(id_prefix)
-    w_slow = tau * f_slow / self.loop_frames
+    w_slow = tau * f_slow / self.surface_frames
     w_fast = tau * f_fast / FAST_FRAMES
     ball_id = ids.i("ball")
     p = render_cut_grad(palette, ids)
@@ -372,7 +373,7 @@ class EarthWallpaper(PlanetWallpaper):
     )
     inner += _earth_surface(w_slow, palette, detail)
 
-    # Calm clouds co-drifting smoothly over 48 s rotating continents
+    # Calm clouds co-drifting smoothly with the rotating continents
     cw_slow = w_slow
     cloud_specs = (
         (-152, 48, 52, 9.2, 10.0),
@@ -406,6 +407,7 @@ class EarthWallpaper(PlanetWallpaper):
       *,
       anim: dict | None = None,
       id_prefix: str = "",
+      illumination: str = "",
   ) -> str:
     ids = SvgIds(id_prefix)
     w = tau * f_fast / FAST_FRAMES
@@ -433,6 +435,8 @@ class EarthWallpaper(PlanetWallpaper):
         group(f"rotate({-a})", f'<rect x="-26" y="-26" width="52" height="52" fill="{ids.url("shade")}"/>')
         + strokes(LUNA_D, f"url(#{rim_id})", 2.4)
     )
+    if illumination:
+      rim_g, lighting = "", ""
     s += rim_g + f'<clipPath id="{mid}"><path d="{LUNA_D}"/></clipPath><g clip-path="url(#{mid})">{terrain}{lighting}</g>'
     gx = -1.35 + 0.55 * sin(w)
     gy = 0.72 + 0.28 * cos(2 * w)
@@ -443,59 +447,15 @@ class EarthWallpaper(PlanetWallpaper):
         iris_color=palette.periwinkle, iris_opacity=0.46,
         gaze_x=gx, gaze_y=gy, is_minor=False, catchlight_r=0.92,
     )
+    if illumination:
+      s += f'<g clip-path="url(#{mid})">{group(f"rotate({-a})", illumination)}</g>'
     sc_s = r / 24 if sc == 1 else f"{r / 24 * sc:.4f}"
     return group(f"translate({x} {y}) rotate({a}) scale({sc_s})", s)
 
-  def draw_frame(
-      self,
-      f_fast: float,
-      f_slow: float,
-      palette: ThemePalette,
-      anim: dict | None = None,
-  ) -> bytes:
-    from ..svg import render_medallion_frame
-
-    ids = SvgIds()
-    if anim is not None and anim.get("disc", 1.0) <= 0:
-      return render_medallion_frame(palette, "", "", "", disc_scale=anim["disc"], ids=ids)
-    w_fast = tau * f_fast / FAST_FRAMES
-    aurora = _aurora_borealis(w_fast, palette, ids)
-    body = self.render_body(f_fast, f_slow, palette, detail="full", id_prefix="", anim=anim)
-    companions = self.render_companions(f_fast, palette, anim=anim, id_prefix="")
-    stars = self.render_stars(f_fast, palette, anim=anim)
-    dy = 0.0 if anim is None else anim["dy"]
-    pt = f"translate(960 {743 + dy:.2f}) rotate({self.axial_tilt_deg:g})"
-    return render_medallion_frame(
-        palette,
-        "",
-        companions,
-        stars,
-        medallion_content_svg=group(pt, aurora + body),
-        disc_scale=None if anim is None else anim["disc"],
-        ids=ids,
-    )
+  def draw_frame(self, f_fast: float, f_slow: float, palette: ThemePalette, anim: dict | None = None) -> bytes:
+    aurora = _aurora_borealis(tau * f_fast / FAST_FRAMES, palette, SvgIds())
+    return orbit_frame(self, (MOON_POS,), f_fast, f_slow, palette, anim, backdrop=aurora)
 
   def verify_extra(self, video_path: Path) -> None:
-    def check_crop(name: str, crop: str, width: int, height: int, abs_tol: float = 0.30) -> None:
-      size = width * height * 3
-      pixels = sp.check_output([
-          "ffmpeg", "-v", "error", "-i", str(video_path), "-vf",
-          f"crop={crop}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
-      ])
-      if len(pixels) != self.loop_frames * size:
-        raise ValueError(f"Expected {self.loop_frames} decoded frames for {name}")
-
-      def change(k: int) -> float:
-        a = ((k - 1) % self.loop_frames) * size
-        b = (k % self.loop_frames) * size
-        return sum(abs(pixels[a + i] - pixels[b + i]) for i in range(0, size, 3)) / (size // 3)
-
-      for k in range(0, self.loop_frames, self.fast_frames):
-        nearby = median(change(k + j) for j in range(-5, 6) if j)
-        step = change(k)
-        print(f"Earth {name} RGB change at frame {k} {step:.3f}, nearby median {nearby:.3f}")
-        if not ((nearby > 0 and 0.75 <= step / nearby <= 1.25) or abs(step - nearby) <= abs_tol):
-          raise ValueError(f"Earth {name} hesitates or jumps at frame {k} ({step:.3f} vs {nearby:.3f})")
-
-    check_crop("Clouds/Aurora", "460:260:1680:1040", 460, 260)
-    check_crop("Moon", "180:180:2200:720", 180, 180)
+    from ..verify import check_orbit_video
+    check_orbit_video(self, video_path)

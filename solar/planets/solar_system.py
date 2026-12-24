@@ -4,51 +4,37 @@ from __future__ import annotations
 
 import subprocess as sp
 from functools import lru_cache
-from math import atan2, cos, degrees, pi, radians, sin, tau
+from math import atan2, cos, degrees, hypot, pi, radians, sin, tau
 from pathlib import Path
 from random import Random
 from statistics import median
 
 from ..base import FAST_FRAMES, FPS, RADIUS, PlanetWallpaper
+from ..geometry import CX, CY, ORBITS, ROLL_DEG, SYSTEM_FRAMES, View, planet_position, project_3d
+from ..orbits import SCALES, orbital_phase, positions, render_globe
+from ..lighting import moon_light
 from ..intro import orrery_intro_params
 from ..svg import (
     CANVAS_H, CANVAS_W, OUT_H, OUT_W, SvgIds, contour, grad, group, oval, path, pts_d,
     render_shared_defs, render_star,
 )
 from ..theme import ThemePalette, mix
-from . import earth, jupiter, saturn
-from .mars import MarsWallpaper
+from . import earth, jupiter, mars, neptune, saturn, uranus
 from .mercury import MercuryWallpaper
-from .neptune import NeptuneWallpaper
-from .uranus import UranusWallpaper
 from .venus import VenusWallpaper
 
-# Tilt the orbital plane up towards the right. The optical centre sits above
-# the frame centre to leave room for the larger, near side of each orbit.
-CX, CY = 960, 503
-CAM_Z = 5500
-TILT_Y = 0.415
-ROLL_DEG = -16
-_CS_R, _SN_R = cos(radians(ROLL_DEG)), sin(radians(ROLL_DEG))
 SUN_RADIUS = 111
 ASTEROID_R = 481
 
 # Only the planets and their wakes follow the full orbital period.
-MOON_ORBIT_FRAMES = 24 * FPS
 SUN_FRAMES = 48 * FPS
 ASTEROID_FRAMES = 48 * FPS
 
-# Planet, orbit radius, apparent globe radius, turns per 96 s, opening longitude.
-ORRERY_SPECS = (
-    (MercuryWallpaper(), 177, 24, 2, 179),
-    (VenusWallpaper(), 262, 36, 1, 5),
-    (earth.EarthWallpaper(), 347, 44, 1, 206),
-    (MarsWallpaper(), 425, 32, 1, 293),
-    (jupiter.JupiterWallpaper(), 542, 96, 1, 155),
-    (saturn.SaturnWallpaper(), 652, 78, 1, 350),
-    (UranusWallpaper(), 752, 52, 1, 258),
-    (NeptuneWallpaper(), 835, 53, 1, 66),
+PLANETS = (
+    MercuryWallpaper(), VenusWallpaper(), earth.EarthWallpaper(), mars.MarsWallpaper(),
+    jupiter.JupiterWallpaper(), saturn.SaturnWallpaper(), uranus.UranusWallpaper(), neptune.NeptuneWallpaper(),
 )
+ORRERY_SPECS = tuple((planet, *orbit) for planet, orbit in zip(PLANETS, ORBITS, strict=True))
 
 STARS = (
     (166, 562, 6), (278, 448, 14), (314, 402, 4), (432, 322, 5),
@@ -59,13 +45,6 @@ STARS = (
     (606, 608, 7), (629, 593, 3), (740, 695, 5), (849, 341, 5),
     (1156, 376, 6), (1288, 285, 7), (1310, 280, 3), (1352, 404, 4),
 )
-
-
-def project_3d(wx: float, wy: float, wz: float) -> tuple[float, float, float]:
-  """Project world (x, y-up, z-toward-camera) into screen coordinates and scale."""
-  scale = CAM_Z / (CAM_Z - wz)
-  x, y = wx * scale, (wz * TILT_Y - wy) * scale
-  return CX + x * _CS_R - y * _SN_R, CY + x * _SN_R + y * _CS_R, scale
 
 
 def _wind(knots: list[tuple[float, float, float]], color: str, opacity: float, seed: float) -> str:
@@ -192,29 +171,37 @@ def _rotation(angle: float) -> float:
   return round(degrees(atan2(sin(angle), cos(angle))), 5)
 
 
-def _asteroids(front: bool, w: float, p: ThemePalette, stage: float) -> str:
+def _asteroids(w: float, p: ThemePalette, stage: float, obstacles, moons=()):
   if stage <= 0:
-    return ""
+    return
   rng = Random(433)
-  out = []
   for i in range(84):
     a = tau * i / 84 + w + rng.uniform(-.03, .03)
     r = (ASTEROID_R + rng.gauss(0, 14)) * stage
     altitude = rng.gauss(0, 7)
     size = rng.uniform(1.0, 4.6) * stage
-    if (sin(a) > 0) != front:
-      continue
     x, y, scale = project_3d(r * cos(a), altitude, r * sin(a))
+    z = r * sin(a)
+    # The compressed belt intersects the giants' illustrated orbits.
+    # Fade only in the clearance zone where a depth swap could be visible.
+    clearance = min((hypot(x-px, y-py, z-pz) - radius for px, py, pz, radius in obstacles), default=24 + size*scale)
+    # Even a distant rock can obscure a small moon in projection. Leave
+    # a soft margin around its portrait, without dimming the moon itself.
+    for mx, my, mr in moons:
+      clearance = min(clearance, hypot(x-mx, y-my) - mr - 3)
+    fade = max(0, min(1, (clearance - size*scale) / 24))
+    if fade == 0:
+      continue
     rock = path("M-1.1 -.1 L-.55 -.85 .2 -1 .95 -.38 1 .38 .3 .85 -.63 .76Z", p.ink, .85)
     rock += path("M-1.1 -.1 L-.55 -.85 .2 -1 .95 -.38 .1 -.5Z", p.blush_bright)
-    out.append(group(f"translate({x:.2f} {y:.2f}) rotate({i * 137 + _rotation(w):.5f}) scale({size * scale:.3f})", rock))
-  return "".join(out)
+    rock = f'<g opacity="{fade*fade*(3-2*fade):.4f}">{rock}</g>'
+    yield z, group(f"translate({x:.2f} {y:.2f}) rotate({i * 137 + _rotation(w):.5f}) scale({size * scale:.3f})", rock)
 
 
-def _sun(p: ThemePalette, ids: SvgIds, w: float, slow: float, scale: float) -> str:
+def _sun(p: ThemePalette, ids: SvgIds, w: float, slow: float, scale: float) -> tuple[str, str]:
   """A backlit ball of plasma with a windblown corona and looping prominences."""
   if scale <= 0:
-    return ""
+    return "", ""
   glow, surface, clip = ids.i("halo"), ids.i("sun"), ids.i("photosphere")
   defs = (
       f'<radialGradient id="{glow}">'
@@ -232,6 +219,7 @@ def _sun(p: ThemePalette, ids: SvgIds, w: float, slow: float, scale: float) -> s
       f'<clipPath id="{clip}"><circle r="{SUN_RADIUS}"/></clipPath>'
   )
   halo = oval(0, 0, 302, 302, ids.url("halo"))
+  flares = ""
   # Pull wet edges into long, uneven points in the direction of the wind.
   for k, (color, width, opacity) in enumerate((
       (p.sun_flare, 47, .36), (p.sun_flare, 32, .89),
@@ -244,14 +232,15 @@ def _sun(p: ThemePalette, ids: SvgIds, w: float, slow: float, scale: float) -> s
       plume = (.48 + .24*sin(9*wave - slow + .2*k) + .15*cos(17*wave + w)
                + .09*sin(23*wave - w + k) + .05*sin(47*wave + .4*k))
       h = width * (.19 + plume**2)
+      h = 35*h / (35 + h)
       t = a + .006*h
       pts.append(((SUN_RADIUS + h)*cos(t), (SUN_RADIUS + h)*sin(t)))
-    halo += path(pts_d(pts), color, opacity)
+    flares += path(pts_d(pts), color, opacity)
   # The inner and outer strands share moving roots. Their arches peel
   # apart as fresh plasma rises off the limb, then subside together.
   lift = 7 * sin(w)
   bend = 5 * cos(w)
-  halo += (
+  arches = (
       _wind([(-74, -69, 0), (-101, -100, 11), (-137, -103 - lift, 8),
              (-154 - bend, -85, 5), (-146, -57, 7), (-89, -48, 0)], p.sun_flare, .97, 2)
       + _wind([(-49, -108, 0), (-94, -110, 6), (-134, -111 - lift, 4),
@@ -308,115 +297,76 @@ def _sun(p: ThemePalette, ids: SvgIds, w: float, slow: float, scale: float) -> s
                    p.sun_core if i % 3 else p.sun_outer, .64)
   disc = (oval(0, 0, SUN_RADIUS, SUN_RADIUS, ids.url("sun"))
           + f'<g clip-path="url(#{clip})">' + group(f"rotate({_rotation(slow):.5f})", clouds) + '</g>')
-  return defs + group(f"translate({CX} {CY}) scale({scale:.5f})", halo + disc)
+  placement = f"translate({CX} {CY}) scale({scale:.5f})"
+  # Confine opaque prominences inside Mercury's clearance at the two
+  # depth crossings. The much broader transparent glow stays behind it.
+  flares += group("scale(.77)", arches)
+  return defs + group(placement, halo), group(placement, flares + disc)
 
 
-# Reuse the portraits (including their terrain, gazes and blinks) from the
-# solo scenes. Place each orbit in the equatorial plane of its planet.
-# Companion index, solo pose, orbital radius, height, moon radius, phase.
+# Keep the same moon-to-globe proportions as the individual portraits.
 MOONS = {
-    "earth": ((0, earth.MOON_POS, 344, 99, 54, .6),),
-    "jupiter": ((3, jupiter.MOONS[3], 300, 76, 33, .42),
-                (2, jupiter.MOONS[2], 357, 92, 28, 3.52)),
-    "saturn": ((0, saturn.MOONS[0], 457, 106, 37, 2.23),),
+    slug: tuple((i, pose, pose[2] / SCALES[slug]) for i, pose in enumerate(poses))
+    for slug, poses in (
+        ("earth", (earth.MOON_POS,)), ("mars", mars.MOONS),
+        ("jupiter", jupiter.MOONS), ("saturn", saturn.MOONS),
+        ("uranus", uranus.MOONS), ("neptune", neptune.MOONS),
+    )
 }
 
 
-def _moons(planet: PlanetWallpaper, p: ThemePalette, f_fast: float, moon_phase: float) -> tuple[str, str]:
-  back, front = "", ""
-  for i, pose, rx, ry, radius, phase in MOONS.get(planet.slug, ()):
-    a = moon_phase + phase
-    x, y, size = pose[:3]
+def _moons(
+    planet: PlanetWallpaper, p: ThemePalette, f_fast: float, moon_phase: float,
+    parent: tuple[float, float, float, float],
+) -> tuple[list, str]:
+  layers, shadows = [], ""
+  if planet.slug not in MOONS:
+    return layers, shadows
+  view = View(*parent, planet.axial_tilt_deg)
+  sun = view.sun()
+  points = positions(planet, moon_phase)
+  for i, pose, radius in MOONS[planet.slug]:
+    x, y, size, _, (dx, vx, dy, vy) = pose[:5]
+    wobble = tau*f_fast / FAST_FRAMES
+    x += dx*(1-cos(wobble)) + vx*sin(wobble)
+    y += dy*(1-cos(wobble)) + vy*sin(wobble)
+    u, v, depth = points[i]
+    mx, my, mz = view.project(points[i])
+    shadow, coverage = sun.eclipse(u, v, depth, radius, p.ink)
+    shadows += shadow
+    light = moon_light(view.sun(points[i]), coverage, p)
     mult = [0.0] * planet.companion_count
     mult[i] = 1.0
     ids = SvgIds(f"p{planet.index}_m{i}_")
+    lighting = {"illumination": light} if planet.slug == "earth" else {"moon_lights": [light]*len(mult)}
     art = render_shared_defs(p, ids) + planet.render_companions(
-        f_fast, p, anim={"sprites": mult}, id_prefix=ids.prefix)
+        f_fast, p, anim={"sprites": mult}, id_prefix=ids.prefix, **lighting)
     pose_svg = group(
-        f"translate({rx*cos(a):.2f} {ry*sin(a):.2f}) scale({radius/size:.5f}) translate({-x} {-y})",
+        f"translate({u:.2f} {v:.2f}) scale({radius/size:.5f}) translate({-x} {-y})",
         art,
     )
-    if sin(a) < 0:
-      back += pose_svg
-    else:
-      front += pose_svg
-  return back, front
-
-
-def _southern_belts(planet: PlanetWallpaper, w: float, p: ThemePalette) -> str:
-  """Continue the jets below the latitude where the solo medallion crops them."""
-  out = []
-  for i, (latitude, width, opacity) in enumerate(((108, 4, .44), (145, 9, .64), (178, 6, .44), (198, 2, .32))):
-    if i == 0 and planet.slug != "jupiter":
-      continue
-    if i == 1 and planet.slug != "jupiter":
-      latitude = 159
-    left, right = [], []
-    for j in range(141):
-      a = pi * (j/140 - .5)
-      t = (9 - i)*a - w + 2.25*i
-      y = latitude + 17*(cos(a)-1) + 3.3*sin(t) + 1.9*cos(3*t + a) + .94*sin(8*t)
-      h = width * (.77 + .24*sin(t + i) + .19*cos(4*t))
-      for bank, v in ((left, y-h), (right, y+h)):
-        bank.append(((RADIUS**2 - v**2)**.5 * sin(a), v))
-    tint = p.periwinkle if planet.slug == "neptune" else p.rim_light
-    out.append(path(pts_d(left + right[::-1]), tint, opacity))
-  return "".join(out)
-
-
-def planet_position(idx: int, slow: float, stage: float = 1) -> tuple[float, float, float, float]:
-  """Return screen centre, projected radius and depth at a given orbital phase."""
-  _, orbit, size, turns, phase = ORRERY_SPECS[idx]
-  a = radians(phase) + turns * slow
-  orbit *= stage
-  z = orbit * sin(a)
-  x, y, perspective = project_3d(orbit * cos(a), 0, z)
-  return x, y, size * perspective, z
+    layers.append((mz, pose_svg, mx, my, radius*view.scale))
+  return layers, shadows
 
 
 def _planet(
     idx: int, orbit_phase: float, f_fast: float, f_slow: float, p: ThemePalette, anim: dict | None,
-) -> tuple[float, str]:
+) -> list:
   planet = ORRERY_SPECS[idx][0]
   pop = 1 if anim is None else anim["planets"][idx]
   if pop <= 0:
-    return 0, ""
+    return []
   x, y, radius, z = planet_position(idx, orbit_phase, 1 if anim is None else anim["stage"])
   sc = radius * pop / RADIUS
-  # A dark paper edge and a tapered sliver of reflected sunlight. The far
-  # limb carries a trace of reflected colour from the sky.
-  edge = f'<g fill="{p.ink}">{planet.render_paper_backing(border_px=7)}</g>'
-  detail = "full" if planet.slug in ("mercury", "earth") else "orrery"
-  # Supply the same local surface frame as the solo scene. The cloud
-  # generators only lay out a finite set of neighbouring bands per turn.
-  surface_frame = f_slow % planet.loop_frames
-  art = planet.render_body(f_fast, surface_frame, p, detail=detail, id_prefix=f"p{planet.index}_")
-  if planet.slug in ("jupiter", "venus", "neptune"):
-    drift = tau * surface_frame / planet.loop_frames
-    art += _southern_belts(planet, -drift if planet.slug == "venus" else drift, p)
-  limb = f'<circle r="220" fill="none" stroke="{p.sky_end}" stroke-width="5" stroke-opacity=".36"/>'
-  rim = path("M0 -222 A222 222 0 0 1 0 222 A215 222 0 0 0 0 -222Z", p.sun_mid, .88)
-  direction = degrees(atan2(CY - y, CX - x)) - planet.axial_tilt_deg
-  # Turn a translucent terminator towards the Sun as the planet orbits.
-  shade = f"p{planet.index}_night"
-  lighting = (
-      f'<linearGradient id="{shade}">'
-      f'<stop stop-color="{p.ink}" stop-opacity=".43"/>'
-      f'<stop offset=".58" stop-color="{p.ink}" stop-opacity="0"/>'
-      f'<stop offset=".82" stop-color="{p.sun_outer}" stop-opacity=".04"/>'
-      f'<stop offset="1" stop-color="{p.sun_mid}" stop-opacity=".29"/>'
-      '</linearGradient>'
-      + oval(0, 0, RADIUS, RADIUS, f"url(#{shade})")
-  )
-  light = limb + group(f"rotate({direction:.3f})", lighting + rim)
-  if planet.slug == "saturn":
-    light = group("scale(1 .92)", light)
-  art += light
-  behind, ahead = _moons(planet, p, f_fast, tau * f_slow / MOON_ORBIT_FRAMES)
-  return z, group(
-      f"translate({x:.3f} {y:.3f}) scale({sc:.6f}) rotate({planet.axial_tilt_deg:g})",
-      behind + edge + art + ahead,
-  )
+  moons, shadows = _moons(planet, p, f_fast, orbital_phase(planet, f_slow), (x, y, sc, z))
+  sun = View(x, y, sc, z, planet.axial_tilt_deg).sun()
+  art = render_globe(planet, f_fast, f_slow, p, sun, shadows, id_prefix=f"p{planet.index}_")
+  placement = f"translate({x:.3f} {y:.3f}) scale({sc:.6f}) rotate({planet.axial_tilt_deg:g})"
+  extent = {"saturn": 1.8, "uranus": 1.48}.get(planet.slug, 1.04)
+  layers = [(z, group(placement, art), x, y, radius*pop*extent)]
+  for depth, node, mx, my, size in moons:
+    layers.append((depth, group(placement, node), mx, my, size))
+  return layers
 
 
 class SolarSystemWallpaper(PlanetWallpaper):
@@ -426,7 +376,7 @@ class SolarSystemWallpaper(PlanetWallpaper):
   title = "Solar System"
   status = "production"
   subtitle = "Eight worlds in orbit through sweeping currents of stardust"
-  loop_frames = 96 * FPS
+  loop_frames = SYSTEM_FRAMES
   axial_tilt_deg = ROLL_DEG
 
   def render_body(
@@ -439,8 +389,8 @@ class SolarSystemWallpaper(PlanetWallpaper):
       id_prefix: str = "",
       anim: dict | None = None,
   ) -> str:
-    return _sun(palette, SvgIds(id_prefix), tau * f_fast / FAST_FRAMES,
-                tau * f_slow / SUN_FRAMES, 1 if anim is None else anim["sun"])
+    return "".join(_sun(palette, SvgIds(id_prefix), tau * f_fast / FAST_FRAMES,
+                        tau * f_slow / SUN_FRAMES, 1 if anim is None else anim["sun"]))
 
   def draw_frame(
       self,
@@ -456,12 +406,21 @@ class SolarSystemWallpaper(PlanetWallpaper):
     s += _stardust(palette, ids.prefix, 1 if anim is None else anim["dust"])
     s += _stars(tau * f_fast / FAST_FRAMES, palette, anim)
     s += _orbits(orbit_phase, palette, stage)
-    bodies = sorted(_planet(i, orbit_phase, f_fast, f_slow, palette, anim) for i in range(len(ORRERY_SPECS)))
-    for front in (False, True):
-      if front:
-        s += self.render_body(f_fast, f_slow, palette, id_prefix=ids.prefix, anim=anim)
-      s += _asteroids(front, tau * f_slow / ASTEROID_FRAMES, palette, stage)
-      s += "".join(node for z, node in bodies if (z >= 0) == front)
+    corona, photosphere = _sun(palette, ids, tau * f_fast / FAST_FRAMES,
+                              tau * f_slow / SUN_FRAMES, 1 if anim is None else anim["sun"])
+    s += corona
+    layers = [(0, photosphere)]
+    obstacles, moons = [], []
+    for i in range(len(ORRERY_SPECS)):
+      system = _planet(i, orbit_phase, f_fast, f_slow, palette, anim)
+      for index, (z, node, x, y, radius) in enumerate(system):
+        layers.append((z, node))
+        if index == 0:
+          obstacles.append((x, y, z, radius))
+        else:
+          moons.append((x, y, radius))
+    layers.extend(_asteroids(tau * f_slow / ASTEROID_FRAMES, palette, stage, obstacles, moons))
+    s += "".join(node for _, node in sorted(layers, key=lambda layer: layer[0]))
     return (s + "</svg>").encode()
 
   def intro_params(self, k: int) -> dict:

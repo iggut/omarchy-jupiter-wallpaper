@@ -1,0 +1,159 @@
+from math import atan2, dist, hypot, remainder, tau
+from importlib import import_module
+import unittest
+
+from solar.base import RADIUS
+from solar.geometry import SYSTEM_FRAMES, View
+from solar.lighting import Sun, _planet_light, moon_light
+from solar.catalog import list_wallpapers
+from solar.orbits import orbital_phase, positions, SCALES, TRACKS
+from solar.planets.saturn import RING_RY_RATIO
+from solar.planets.solar_system import MOONS, ORRERY_SPECS, _moons, _planet, planet_position
+from solar.theme import load_theme
+
+
+class EclipseTests(unittest.TestCase):
+  @classmethod
+  def setUpClass(cls):
+    cls.palette = load_theme("catppuccin")
+
+  def test_sunward_moon_casts_shadow_and_opposite_moon_goes_dark(self):
+    sun = Sun(0, 1)
+    shadow, coverage = sun.eclipse(0, 0, 320, 24, self.palette.ink)
+    self.assertIn("<path", shadow)
+    self.assertEqual(coverage, 0)
+    self.assertEqual(sun.eclipse(0, 0, -320, 24, self.palette.ink), ("", 1))
+    self.assertEqual(sun.eclipse(260, 0, 320, 24, self.palette.ink), ("", 0))
+    self.assertEqual(Sun(0, -1).eclipse(0, 0, -320, 24, self.palette.ink), ("", 0))
+
+  def test_penumbra_arrives_before_geometric_contact(self):
+    sun = Sun(0, 1)
+    def layers(offset):
+      return sun.eclipse(RADIUS+offset, 0, 330, 30, self.palette.ink)[0].count("<path")
+    self.assertEqual(layers(36), 0)
+    self.assertGreater(layers(31), 0)
+    self.assertLess(layers(31), layers(15))
+    self.assertLess(layers(15), layers(-60))
+
+  def test_inner_tracks_move_faster_and_close_exactly(self):
+    for planet in list_wallpapers()[2:8]:
+      with self.subTest(planet=planet.slug):
+        tracks = TRACKS[planet.slug]
+        self.assertEqual(len(tracks), planet.companion_count)
+        self.assertEqual(len({t.radius for t in tracks}), len(tracks))
+        rates = [abs(t.turns) for t in sorted(tracks, key=lambda t: t.radius)]
+        self.assertTrue(all(a > b > 0 for a, b in zip(rates, rates[1:])))
+        # Measure winding on the rendered trajectories, including precession.
+        start = positions(planet, 0)
+        before = start
+        winding = [0.] * len(start)
+        for k in range(1, planet.moon_frames+1):
+          after = positions(planet, orbital_phase(planet, k))
+          for i, ((x, y, _), (u, v, z)) in enumerate(zip(before, after, strict=True)):
+            self.assertAlmostEqual(hypot(u, v, z), tracks[i].radius)
+            winding[i] += remainder(atan2(v, u) - atan2(y, x), tau)
+          before = after
+        for i, track in enumerate(tracks):
+          self.assertLess(dist(start[i], before[i]), 1e-9)
+          self.assertAlmostEqual(winding[i]/tau, track.turns)
+
+  def test_partial_eclipse_changes_continuously_across_limb(self):
+    sun = Sun(0, 1)
+    fractions = [sun.eclipse(RADIUS+x, 0, -350, 30, self.palette.ink)[1]
+                 for x in range(-30, 31)]
+    self.assertEqual((fractions[0], fractions[-1]), (1, 0))
+    self.assertTrue(all(0 < a-b < .03 for a, b in zip(fractions, fractions[1:])))
+
+  def test_saturn_shadows_follow_sun_on_both_surfaces(self):
+    def shadows(angle):
+      return Sun(angle, .35).ring_shadows(RING_RY_RATIO, 1, self.palette.ink)
+    globe, rings = shadows(-60)
+    other_globe, other_rings = shadows(120)
+    self.assertIn("<path", globe)
+    self.assertIn("<path", rings)
+    self.assertNotEqual(globe, other_globe)
+    self.assertNotEqual(rings, other_rings)
+    self.assertEqual(Sun(0, 0).ring_shadows(RING_RY_RATIO, 0, self.palette.ink), ("", ""))
+
+  def test_solo_orbits_clear_each_other_and_exhibit_both_eclipses(self):
+    for planet in list_wallpapers()[2:8]:
+      with self.subTest(planet=planet.slug):
+        module = import_module(type(planet).__module__)
+        poses = (module.MOON_POS,) if planet.slug == "earth" else module.MOONS
+        scale = SCALES[planet.slug]
+        # At the nodes, rings and moon tracks cross the same sky axis.
+        # Keep the entire moon outside the outermost ring in 3D.
+        extent = {"saturn": 392, "uranus": 326}.get(planet.slug, RADIUS)
+        for pose, point in zip(poses, positions(planet, 0), strict=True):
+          self.assertGreater(hypot(*point) - pose[2]/scale, extent)
+        # Bound travel to the nearest sample, including rotation of the
+        # orbital plane. Clear padded discs guarantee clearance between samples.
+        samples = planet.moon_frames*8
+        padded = []
+        for pose, track in zip(poses, TRACKS[planet.slug], strict=True):
+          rate = abs(track.turns)
+          for k, (rc, tc, rs, ts) in enumerate(track.precession, 1):
+            rate += k*(hypot(rc, rs) + hypot(tc, ts))
+          padded.append(pose[2] + scale*track.radius*rate*tau/(2*samples))
+
+        transit = eclipsed = False
+        for k in range(samples):
+          phase = tau*k/samples
+          points = positions(planet, phase)
+          for i, (x, y, z) in enumerate(points):
+            self.assertLess(hypot(x, y)*scale + padded[i], 308)
+            for j, (u, v, _) in enumerate(points[:i]):
+              self.assertGreater(hypot(x-u, y-v)*scale, padded[i] + padded[j])
+            if k % 64 == 0:
+              radius = poses[i][2]
+              sun = View.at_frame(planet, k/8).sun()
+              shadow, coverage = sun.eclipse(x, y, z, radius/scale, self.palette.ink)
+              transit |= bool(shadow)
+              eclipsed |= coverage > .95 and hypot(x, y) > RADIUS
+        self.assertTrue(transit)
+        self.assertTrue(eclipsed)
+
+  def test_solo_and_system_share_the_same_sun(self):
+    for idx, (planet, *_) in enumerate(ORRERY_SPECS):
+      with self.subTest(planet=planet.slug):
+        self.assertEqual(SYSTEM_FRAMES % planet.loop_frames, 0)
+        for frame in range(SYSTEM_FRAMES):
+          x, y, r, z = planet_position(idx, tau*frame/SYSTEM_FRAMES)
+          expected = View(x, y, r/RADIUS, z, planet.axial_tilt_deg).sun()
+          actual = View.at_frame(planet, frame % planet.loop_frames).sun()
+          self.assertAlmostEqual(actual.elevation, expected.elevation)
+          self.assertAlmostEqual(remainder(actual.angle-expected.angle, 360), 0)
+        frame = 1754
+        solo = planet.scene(frame, self.palette).decode()
+        body = _planet(idx, tau*frame/SYSTEM_FRAMES, frame % 192, frame, self.palette, None)[0][1]
+        sun = View.at_frame(planet, frame).sun()
+        light = _planet_light(sun.angle, sun.elevation, self.palette)
+        self.assertTrue(light in solo and light in body)
+        if planet.slug == "saturn":
+          for shadow in sun.ring_shadows(RING_RY_RATIO, 1, self.palette.ink):
+            self.assertTrue(shadow and shadow in solo and shadow in body)
+
+  def test_inner_planets_use_centered_portraits(self):
+    for planet in list_wallpapers()[:2]:
+      svg = planet.scene(0, self.palette).decode()
+      self.assertIn('translate(960 540.000) rotate(', svg)
+      self.assertIn(f'scale({SCALES[planet.slug]})', svg)
+
+  def test_orrery_exposes_shadow_and_eclipsed_portrait(self):
+    for idx, moon, transit, eclipse in (
+        (2, 0, 91, 1942), (3, 1, 425, 1605), (4, 3, 1200, 1133), (4, 8, 1345, 1207),
+        (5, 7, 2209, 970), (6, 5, 512, 597), (7, 0, 596, 810),
+    ):
+      planet = ORRERY_SPECS[idx][0]
+      self.assertIn(planet.slug, MOONS)
+      def layers(frame):
+        x, y, radius, z = planet_position(idx, tau*frame/2304)
+        return _moons(planet, self.palette, frame % 192, orbital_phase(planet, frame), (x, y, radius/RADIUS, z))
+      shadows = layers(transit)[1]
+      self.assertTrue("<path" in shadows)
+      self.assertTrue(shadows in planet.scene(transit, self.palette).decode())
+      portraits, _ = layers(eclipse)
+      point = positions(planet, orbital_phase(planet, eclipse))[moon]
+      light = moon_light(View.at_frame(planet, eclipse).sun(point), 1, self.palette)
+      self.assertTrue(light in portraits[moon][1])
+      self.assertTrue(light in planet.scene(eclipse, self.palette).decode())

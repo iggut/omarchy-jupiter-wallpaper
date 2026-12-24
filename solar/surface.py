@@ -5,6 +5,7 @@ from __future__ import annotations
 from math import atan2, copysign, cos, hypot, pi, radians, sin, sqrt, tau
 from typing import TYPE_CHECKING
 
+from .base import RADIUS
 from .svg import SvgIds, contour, group, oval, path, pts_d, strokes, weather
 
 if TYPE_CHECKING:
@@ -112,11 +113,12 @@ class SurfaceMap:
     self.dab(x + 0.15 * scale, y - 0.15 * scale, 0.46 * r, self.ejecta_core)
 
 
-def limb_shading_svg(radius: float, palette: ThemePalette, ids: SvgIds, name: str = "limb", max_op: float = 0.67) -> str:
+def limb_shading_svg(radius: float, palette: ThemePalette, ids: SvgIds, name: str = "limb", max_op: float = 0.67,
+                     *, centered: bool = False) -> str:
   """Standard evening-limb falloff shaded slightly heavier away from upper-right sunlight."""
   d = palette.ink
-  fx = round(radius * 84 / 222)
-  fy = round(-radius * 90 / 222)
+  fx = 0 if centered else round(radius * 84 / 222)
+  fy = 0 if centered else round(-radius * 90 / 222)
   return (
       f'<radialGradient id="{ids.i(name)}" gradientUnits="userSpaceOnUse" '
       f'cx="0" cy="0" fx="{fx}" fy="{fy}" r="{radius}">'
@@ -231,6 +233,7 @@ def render_minor_stone(
     gaze_y: float,
     terrain_fn=None,
     plume_svg: str = "",
+    illumination: str = "",
     sc: float = 1.0,
     is_minor: bool = True,
     iris_op: float | None = None,
@@ -267,6 +270,8 @@ def render_minor_stone(
         group(f"rotate({-a})", f'<rect x="-26" y="-26" width="52" height="52" fill="{ids.url("shade")}"/>')
         + strokes(contour_d, f"url(#{rim_id})", 2.4)
     )
+    if illumination:
+      rim_g, lighting = "", ""
     s += rim_g + f'<clipPath id="{clip_id}"><path d="{contour_d}"/></clipPath><g clip-path="url(#{clip_id})">{terrain}{lighting}</g>'
 
   if plume_svg:
@@ -305,6 +310,8 @@ def render_minor_stone(
       is_minor=is_minor,
       catchlight_r=cr,
   )
+  if illumination:
+    s += f'<g clip-path="url(#{clip_id})">{group(f"rotate({-a})", illumination)}</g>'
   sc_s = r / 24 if sc == 1 else f"{r / 24 * sc:.4f}"
   return group(f"translate({x} {y}) rotate({a}) scale({sc_s})", s)
 
@@ -866,3 +873,20 @@ class SphereSurface:
         self.ink_color,
         0.55 * fade,
     )
+
+
+def rotating_cloud(svg: str, phase: float, x: float, y: float) -> str:
+  """Carry a painted storm along a parallel, flattening and fading at the limb."""
+  rho = sqrt(RADIUS**2 - y*y)
+  start = atan2(x, sqrt(rho*rho - x*x))
+  longitude = phase + start
+  depth = cos(longitude)
+  if depth <= 0:
+    return ""
+  stretch = depth / cos(start)
+  translate = rho * sin(longitude) - stretch * x
+  # The storm is a tangent-plane cutout. Fade it at grazing angles where
+  # that approximation would otherwise leave a thin strip at the limb.
+  t = min(1, depth / .28)
+  opacity = t*t*(3 - 2*t)
+  return f'<g opacity="{opacity:.5f}" transform="translate({translate:.4f} 0) scale({stretch:.5f} 1)">{svg}</g>'

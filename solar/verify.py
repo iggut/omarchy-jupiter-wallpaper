@@ -100,3 +100,38 @@ def verify_wallpaper(
     result["video_verified"] = str(video_path)
 
   return result
+
+
+def check_orbit_video(planet: PlanetWallpaper, video_path: Path) -> None:
+  """Check both the globe and the surrounding moon tracks at each fast wrap."""
+  from .base import RADIUS
+  from .orbits import SCALES
+
+  side = 310
+  size = side * side
+  frames = planet.loop_frames
+  pixels = sp.check_output([
+      "ffmpeg", "-v", "error", "-i", str(video_path), "-vf",
+      f"crop=1240:1240:1300:460,scale={side}:{side}", "-pix_fmt", "gray", "-f", "rawvideo", "-",
+  ])
+  if len(pixels) != frames * size:
+    raise ValueError(f"Expected {frames} decoded frames")
+  radius = RADIUS * SCALES[planet.slug] / 2
+  globe, tracks = [], []
+  for i in range(size):
+    x, y = i % side - side/2, i // side - side/2
+    if x*x + y*y < radius**2:
+      globe.append(i)
+    elif x*x + y*y < 154**2:
+      tracks.append(i)
+
+  for label, region in (("globe", globe), ("moon tracks", tracks)):
+    def change(k):
+      a, b = ((k - 1) % frames) * size, (k % frames) * size
+      return sum(abs(pixels[a+i] - pixels[b+i]) for i in region) / len(region)
+
+    for k in range(0, frames, planet.fast_frames):
+      nearby = median(change(k+j) for j in range(-5, 6) if j)
+      step = change(k)
+      if (label == "globe" and not step) or abs(step-nearby) > max(.12, .25*nearby):
+        raise ValueError(f"{label} hesitates or jumps at frame {k} ({step:.3f} vs {nearby:.3f})")

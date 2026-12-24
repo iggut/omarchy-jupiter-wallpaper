@@ -1,0 +1,7 @@
+#!/bin/bash
+# Keep OWE's login intro and defer to upstream after an incompatible upgrade.
+player=/usr/bin/owed
+if [[ $(/usr/bin/owe --version) == 'owe 0.2.20' ]]; then
+  player="$HOME/.local/lib/omarchy-solar/owed"
+fi
+exec "$player" --prepare-intro "$("$OMARCHY_PATH/bin/omarchy-theme-bg-boot-intro" --resolve-startup 2>/dev/null)"

@@ -1,7 +1,7 @@
 """Mars — world-class rusty world with 3D Valles Marineris, Olympus Mons & Phobos/Deimos.
 
 Features (matching Jupiter's flat-cutout + dry-brush standard):
-- Continuous 360-degree 16 s eastward rotation via 3D unit-sphere
+- Continuous 360-degree 24 s eastward rotation via 3D unit-sphere
   ``SphereSurface`` with exact horizon clipping (zero chords or bowties).
 - Rich terracotta/ochre/rust sunlit globe with dark basaltic albedo provinces
   (Syrtis Major, Acidalia Planitia, Mare Erythraeum, Utopia Planitia, Solis
@@ -23,9 +23,9 @@ from __future__ import annotations
 
 from math import cos, pi, radians, sin, tau
 from pathlib import Path
-from statistics import median
-import subprocess as sp
 
+from ..geometry import SYSTEM_FRAMES
+from ..orbits import orbit_frame
 from ..base import FAST_FRAMES, LOOP_FRAMES, RADIUS, PlanetWallpaper
 from ..svg import SvgIds, oval, render_cut_grad
 from ..surface import SphereSurface, SurfaceMap, limb_shading_svg, render_minor_stone
@@ -245,7 +245,7 @@ def _mars_surface(w_slow: float, pal: ThemePalette, detail: str) -> str:
 
 def _martian_dust_plumes(w_slow: float, pal: ThemePalette, detail: str) -> str:
   """Calm drifting golden-ochre Martian dust fronts & shimmering twilight cirrus."""
-  dw_slow = w_slow  # 1 rev / 48 s matching Mars's unhurried rotation
+  dw_slow = w_slow  # one turn per Martian rotation
   m = SphereSurface(dw_slow, radius=RADIUS, ink=pal.ink, ejecta_core=pal.ejecta_core, axial_pitch_deg=16.0)
   plumes = (
       (-152, 24, 64, 12.5, 11.0, "peach", 0.30),
@@ -293,7 +293,8 @@ class MarsWallpaper(PlanetWallpaper):
   title = "Mars"
   status = "production"
   subtitle = "3D Valles Marineris, Olympus Mons, rotating polar spiral & Phobos/Deimos"
-  loop_frames = 3 * LOOP_FRAMES
+  loop_frames = SYSTEM_FRAMES
+  moon_frames = surface_frames = 3 * LOOP_FRAMES
   axial_tilt_deg = -14.0
   companion_count = len(MOONS)
   companion_order = (0, 1)
@@ -304,6 +305,9 @@ class MarsWallpaper(PlanetWallpaper):
   orrery_orbit_ry = 59.0
   orrery_orbits_per_loop = 1
   orrery_phase_deg = 336.0
+
+  def draw_frame(self, f_fast: float, f_slow: float, palette: ThemePalette, anim: dict | None = None) -> bytes:
+    return orbit_frame(self, MOONS, f_fast, f_slow, palette, anim)
 
   def render_body(
       self,
@@ -316,7 +320,7 @@ class MarsWallpaper(PlanetWallpaper):
       anim: dict | None = None,
   ) -> str:
     ids = SvgIds(id_prefix)
-    w_slow = tau * f_slow / self.loop_frames
+    w_slow = tau * f_slow / self.surface_frames
     w_fast = tau * f_fast / FAST_FRAMES
     ball_id = ids.i("ball")
     p = render_cut_grad(palette, ids)
@@ -351,6 +355,7 @@ class MarsWallpaper(PlanetWallpaper):
       *,
       anim: dict | None = None,
       id_prefix: str = "",
+      moon_lights: list[str] | None = None,
   ) -> str:
     ids = SvgIds(id_prefix)
     w = tau * f_fast / FAST_FRAMES
@@ -398,32 +403,11 @@ class MarsWallpaper(PlanetWallpaper):
               contour_d=cd, tint=tint, blink_frame=bc,
               rx_base=rx, ry_base=ry, tilt_deg=tilt,
               gaze_x=gx, gaze_y=gy, terrain_fn=_terrain,
-              sc=sc, is_minor=True,
+              sc=sc, is_minor=True, illumination=moon_lights[i] if moon_lights else "",
           )
       )
     return "".join(out)
 
   def verify_extra(self, video_path: Path) -> None:
-    def check_crop(name: str, crop: str, width: int, height: int, abs_tol: float = 0.30) -> None:
-      size = width * height * 3
-      pixels = sp.check_output([
-          "ffmpeg", "-v", "error", "-i", str(video_path), "-vf",
-          f"crop={crop}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
-      ])
-      if len(pixels) != self.loop_frames * size:
-        raise ValueError(f"Expected {self.loop_frames} decoded frames for {name}")
-
-      def change(k: int) -> float:
-        a = ((k - 1) % self.loop_frames) * size
-        b = (k % self.loop_frames) * size
-        return sum(abs(pixels[a + i] - pixels[b + i]) for i in range(0, size, 3)) / (size // 3)
-
-      for k in range(0, self.loop_frames, self.fast_frames):
-        nearby = median(change(k + j) for j in range(-5, 6) if j)
-        step = change(k)
-        print(f"Mars {name} RGB change at frame {k} {step:.3f}, nearby median {nearby:.3f}")
-        if not ((nearby > 0 and 0.75 <= step / nearby <= 1.25) or abs(step - nearby) <= abs_tol):
-          raise ValueError(f"Mars {name} hesitates or jumps at frame {k} ({step:.3f} vs {nearby:.3f})")
-
-    check_crop("Valles/Dust", "460:240:1690:1200", 460, 240)
-    check_crop("Phobos", "160:160:1400:780", 160, 160)
+    from ..verify import check_orbit_video
+    check_orbit_video(self, video_path)
