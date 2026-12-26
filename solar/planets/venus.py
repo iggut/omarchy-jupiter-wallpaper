@@ -61,34 +61,39 @@ def _venus_current(i: int, w_slow: float, cut_url: str, pal: ThemePalette, detai
   rho = sqrt(max(1.0, RADIUS * RADIUS - height * height))
   inv_rho = 1.0 / rho
   limb = pi * rho * 0.5
+  circ = tau * rho
   abs_tr = abs(travel)
-  inv_tr = 1.0 / abs_tr
+  n_waves = max(3, round(circ / abs_tr))
+  step = circ / n_waves
   r2 = float(RADIUS * RADIUS)
 
   rolls = []
   accents = []
-  span = ceil(limb * inv_tr) + 3
   flip = 1.0 if i in (1, 3, 5, 7) else -1.0
+  # Co-rotate clouds westward (retrograde) at Venus's full 360° cloud-deck spin rate.
   for side, offset in ((-1, 0.0), (1, 0.5)):
-    for k in range(-span, span + 1):
-      u0 = abs_tr * (k - (w_slow - ph) / tau + offset)
-      u0 += 0.038 * abs_tr * sin(0.031 * u0 + side + ph)
-      if abs(u0) > limb + abs_tr:
-        continue
-      life = 0.5 + 0.5 * sin(0.016 * u0 + 1.4 * ph + side * 1.2 + w_slow)
-      bend = 0.5 + 0.5 * cos(0.044 * u0 - ph + side + w_slow)
-      reach = (0.14 + 0.095 * bend) * abs_tr
-      depth = (4.6 + 3.8 * life + 3.0 * bend) * amp
-      strength = (0.55 + 4.90 * life ** 1.8) * side * flip
-      v0 = side * (half + depth * (-0.01 + 0.16 * cos(u0 * 0.026 + w_slow + ph)))
-      inv_rx = 1.0 / reach
-      inv_ry = 1.0 / depth
-      rolls.append((u0, v0, reach, depth, inv_rx, inv_ry, 2.35 * reach, strength))
-      accents.append((u0, v0, reach, strength))
-      if (i, side) in ((2, 1), (3, -1), (4, -1), (5, 1), (6, -1)):
-        r_rx = 0.48 * reach
-        r_ry = 0.68 * depth
-        rolls.append((u0 - reach * 0.90, v0 * 0.92, r_rx, r_ry, 1.0 / r_rx, 1.0 / r_ry, 2.35 * r_rx, -0.52 * strength))
+    for k in range(n_waves):
+      lon0_co = tau * (k + offset) / n_waves + ph / n_waves
+      lon0_co += 0.038 * (tau / n_waves) * sin(3.0 * lon0_co + side + ph)
+      lon_s = ((lon0_co - w_slow + pi) % tau) - pi
+      for wrap in (0.0, -tau, tau):
+        u0 = rho * (lon_s + wrap)
+        if abs(u0) > limb + step:
+          continue
+        life = 0.5 + 0.5 * sin(3.0 * lon0_co + 1.4 * ph + side * 1.2 + w_slow)
+        bend = 0.5 + 0.5 * cos(7.0 * lon0_co - ph + side + w_slow)
+        reach = (0.14 + 0.095 * bend) * step
+        depth = (4.6 + 3.8 * life + 3.0 * bend) * amp
+        strength = (0.55 + 4.90 * life ** 1.8) * side * flip
+        v0 = side * (half + depth * (-0.01 + 0.16 * cos(5.0 * lon0_co + w_slow + ph)))
+        inv_rx = 1.0 / reach
+        inv_ry = 1.0 / depth
+        rolls.append((u0, v0, reach, depth, inv_rx, inv_ry, 2.35 * reach, strength))
+        accents.append((u0, v0, reach, strength, lon0_co))
+        if (i, side) in ((2, 1), (3, -1), (4, -1), (5, 1), (6, -1)):
+          r_rx = 0.48 * reach
+          r_ry = 0.68 * depth
+          rolls.append((u0 - reach * 0.90, v0 * 0.92, r_rx, r_ry, 1.0 / r_rx, 1.0 / r_ry, 2.35 * r_rx, -0.52 * strength))
 
   lat_fac = 1.0 - min(1.0, abs(height + 10.0) / RADIUS)
   chev_amp = 24.0 * amp * (lat_fac ** 1.15)
@@ -109,15 +114,16 @@ def _venus_current(i: int, w_slow: float, cut_url: str, pal: ThemePalette, detai
     z = _cos(lon)
     if z < 0.0:
       z = 0.0
-    q = tau * u * inv_tr + w_slow + ph
-    chevron = chev_amp * _sin(0.0155 * u + w_slow + ph * 0.45)
+    lon_co = lon + w_slow
+    q = n_waves * lon_co + ph
+    chevron = chev_amp * _sin(2.0 * lon_co + ph * 0.45)
     swell = (
-        3.1 * _sin(0.028 * u + w_slow + ph * 0.7)
-        + 1.45 * _sin(0.064 * u + 2.0 * w_slow - ph)
+        3.1 * _sin(6.0 * lon_co + ph * 0.7)
+        + 1.45 * _sin(13.0 * lon_co - ph)
         + 0.92 * _sin(2.0 * q + 0.05 * v)
-        + 0.42 * _sin(0.15 * u + 3.0 * w_slow + ph)
+        + 0.42 * _sin(29.0 * lon_co + ph)
     )
-    width = 1.0 + 0.19 * _sin(q + 0.6) + 0.13 * _cos(0.044 * u + w_slow + ph) + 0.08 * _sin(3.0 * q)
+    width = 1.0 + 0.19 * _sin(q + 0.6) + 0.13 * _cos(9.0 * lon_co + ph) + 0.08 * _sin(3.0 * q)
     y = height + (v * width + chevron + amp * swell) * (0.72 + 0.28 * z) - 0.08 * rho * (1.0 - z)
     xr = r2 - y * y
     base_x = _sqrt(xr) if xr > 0.0 else 0.0
@@ -144,11 +150,11 @@ def _venus_current(i: int, w_slow: float, cut_url: str, pal: ThemePalette, detai
     uv_col = mix(pal.peach, pal.ridge_dark, 0.36)
     crest_col = mix(pal.sun_core, pal.blush_bright, 0.30)
     if i not in (0, 10):
-      for u0, v0, rx, turn in accents:
+      for u0, v0, rx, turn, lon0_co in accents:
         side = copysign(1.0, v0)
         wind = copysign(1.0, turn) * side
         length = rx * 2.12
-        strength = 0.48 + 0.52 * sin(u0 * 0.018 + w_slow + ph)
+        strength = 0.48 + 0.52 * sin(4.0 * lon0_co + w_slow + ph)
         outer, inner = [], []
         n_curl = 68
         for j in range(n_curl + 1):
@@ -163,26 +169,29 @@ def _venus_current(i: int, w_slow: float, cut_url: str, pal: ThemePalette, detai
         res += path(pts_d(outer + inner[::-1]), ink, op)
     # Warped UV-absorber umber shear ribbons + luminous buttercream cloud crests
     if i in (2, 3, 4, 5, 6, 7):
-      for k in range(-span, span + 1):
-        c = abs_tr * (k - (w_slow - ph) / tau + 0.25)
-        if abs(c) > limb + abs_tr:
-          continue
-        swoop = 0.52 + 0.48 * sin(c * 0.02 + ph)
-        width = abs_tr * 0.30
-        a_pts, b_pts, ca, cb = [], [], [], []
-        for j in range(49):
-          t = j / 24.0 - 1.0
-          u = c + width * t
-          v = half * (0.12 + 0.28 * sin(2.8 * t + ph + w_slow))
-          h = (1.0 - t * t) ** 1.9 * half * 0.19
-          a_pts.append(project(u, v - h))
-          b_pts.append(project(u, v + h))
-          vc = -half * (0.36 - 0.20 * cos(2.6 * t - ph + w_slow))
-          hc = (1.0 - t * t) ** 1.8 * half * 0.14
-          ca.append(project(u, vc - hc))
-          cb.append(project(u, vc + hc))
-        res += path(pts_d(a_pts + b_pts[::-1]), uv_col, 0.24 + 0.36 * swoop)
-        res += path(pts_d(ca + cb[::-1]), crest_col, 0.26 + 0.36 * swoop)
+      for k in range(n_waves):
+        lon_c_co = tau * (k + 0.25) / n_waves + ph / n_waves
+        lon_c = ((lon_c_co - w_slow + pi) % tau) - pi
+        for wrap in (0.0, -tau, tau):
+          c = rho * (lon_c + wrap)
+          if abs(c) > limb + step:
+            continue
+          swoop = 0.52 + 0.48 * sin(4.0 * lon_c_co + ph)
+          width = step * 0.30
+          a_pts, b_pts, ca, cb = [], [], [], []
+          for j in range(49):
+            t = j / 24.0 - 1.0
+            u = c + width * t
+            v = half * (0.12 + 0.28 * sin(2.8 * t + ph + w_slow))
+            h = (1.0 - t * t) ** 1.9 * half * 0.19
+            a_pts.append(project(u, v - h))
+            b_pts.append(project(u, v + h))
+            vc = -half * (0.36 - 0.20 * cos(2.6 * t - ph + w_slow))
+            hc = (1.0 - t * t) ** 1.8 * half * 0.14
+            ca.append(project(u, vc - hc))
+            cb.append(project(u, vc + hc))
+          res += path(pts_d(a_pts + b_pts[::-1]), uv_col, 0.24 + 0.36 * swoop)
+          res += path(pts_d(ca + cb[::-1]), crest_col, 0.26 + 0.36 * swoop)
   return res
 
 
@@ -192,6 +201,7 @@ def _polar_collar_dipole(cy: float, y_squash: float, w_slow: float, w_fast: floa
   n = 112 if hero else 36
   col_dark = mix(pal.peach, pal.ridge_dark, 0.46)
   phase_off = pi * 0.6 if south else 0.0
+  spin_dir = -1.0 if south else 1.0
   rx_scale = 0.86 if south else 1.0
   crests = (
       (pi + 0.15 * cos(w_fast + phase_off), 0.38, 5.2, 2.1 + 0.8 * sin(w_fast + phase_off)),
@@ -206,7 +216,7 @@ def _polar_collar_dipole(cy: float, y_squash: float, w_slow: float, w_fast: floa
       cs, sn = cos(ang), sin(ang)
       t += reach * (a * (cs - 1) - b * sn)
       v = depth * (a * sn + b * cs)
-    r = (88.0 * rx_scale) + v + 2.8 * cos(2 * (t - w_slow)) + 1.6 * sin(5 * t + w_slow)
+    r = (88.0 * rx_scale) + v + 2.8 * cos(2 * (t - spin_dir * w_slow)) + 1.6 * sin(5 * (t - spin_dir * w_slow))
     return r * cos(t), cy + y_squash * r * sin(t)
 
   outer = [cpt(tau * j / n, 8.0) for j in range(n)]
@@ -219,8 +229,8 @@ def _polar_collar_dipole(cy: float, y_squash: float, w_slow: float, w_fast: floa
   )
 
   rolls = (
-      (0.0 - 0.5 * w_slow, 24.0 * rx_scale, 0.65, 10.0, 2.4),
-      (pi - 0.5 * w_slow, 24.0 * rx_scale, 0.65, 10.0, 2.4),
+      (0.0 + spin_dir * w_slow, 24.0 * rx_scale, 0.65, 10.0, 2.4),
+      (pi + spin_dir * w_slow, 24.0 * rx_scale, 0.65, 10.0, 2.4),
   )
 
   def spt(t: float, r: float) -> tuple[float, float]:
@@ -260,7 +270,7 @@ def _polar_collar_dipole(cy: float, y_squash: float, w_slow: float, w_fast: floa
     res += path(pts_d(la + lb[::-1]), col, _q(op * env))
 
   for off in (0.0, pi):
-    ang = off - 0.5 * w_slow
+    ang = off + spin_dir * w_slow
     res += oval(f"{19.0 * rx_scale * cos(ang):.2f}", f"{cy + 4.5 * sin(ang):.2f}", 8.5 * rx_scale, 2.6, pal.ejecta_core, 0.78)
   return res
 

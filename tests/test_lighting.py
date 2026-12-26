@@ -8,6 +8,7 @@ from solar.lighting import Sun, _planet_light, moon_light
 from solar.catalog import list_wallpapers
 from solar.orbits import orbital_phase, positions, SCALES, TRACKS
 from solar.planets.saturn import RING_RY_RATIO
+from solar.planets.uranus import RING_RY_RATIO as URANUS_RING_RY, URANUS_RING_BANDS
 from solar.planets.solar_system import MOONS, ORRERY_SPECS, _moons, _planet, planet_position
 from solar.theme import load_theme
 
@@ -143,10 +144,48 @@ class EclipseTests(unittest.TestCase):
       self.assertIn('translate(960 540.000) rotate(', svg)
       self.assertIn(f'scale({SCALES[planet.slug]})', svg)
 
+  def test_uranus_ring_shadows_follow_sun_and_clip_cleanly(self):
+    def shadows(angle):
+      return Sun(angle, .35).ring_shadows(
+          URANUS_RING_RY, 1, self.palette.ink, bands=URANUS_RING_BANDS, max_r=360
+      )
+    globe, rings = shadows(-60)
+    other_globe, other_rings = shadows(120)
+    self.assertIn("<path", globe)
+    self.assertIn("<path", rings)
+    self.assertNotEqual(globe, other_globe)
+    self.assertNotEqual(rings, other_rings)
+    self.assertEqual(
+        Sun(0, 0).ring_shadows(URANUS_RING_RY, 0, self.palette.ink, bands=URANUS_RING_BANDS, max_r=360),
+        ("", ""),
+    )
+    # Near-equinox grazing light produces zero unfeathered terminator blob.
+    eq_globe, _ = Sun(90, 0.0).ring_shadows(
+        URANUS_RING_RY, 1, self.palette.ink, bands=URANUS_RING_BANDS, max_r=360
+    )
+    self.assertEqual(eq_globe, "")
+    # Verify solo Uranus and orrery Uranus agree on ring shadow geometry.
+    uranus = list_wallpapers()[6]
+    for frame in (384, 1152):
+      with self.subTest(frame=frame):
+        sun = View.at_frame(uranus, frame).sun()
+        rsun = Sun(sun.angle - 82.0, sun.elevation)
+        umbra_d = rsun.ring_umbra_d(URANUS_RING_RY, 1.0, max_r=360)
+        solo = uranus.scene(frame, self.palette).decode()
+        body = _planet(6, tau*frame/SYSTEM_FRAMES, frame % 192, frame, self.palette, None)[0][1]
+        self.assertIn(umbra_d, solo)
+        self.assertIn(umbra_d, body)
+        g_hero, _ = rsun.ring_shadows(URANUS_RING_RY, 1.0, self.palette.ink, bands=URANUS_RING_BANDS, max_r=360, steps=180)
+        g_orr, _ = rsun.ring_shadows(URANUS_RING_RY, 1.0, self.palette.ink, bands=URANUS_RING_BANDS, max_r=360, steps=90)
+        if g_hero:
+          self.assertIn(g_hero, solo)
+        if g_orr:
+          self.assertIn(g_orr, body)
+
   def test_orrery_exposes_shadow_and_eclipsed_portrait(self):
     for idx, moon, transit, eclipse in (
-        (2, 0, 91, 1942), (3, 1, 425, 1605), (4, 3, 1200, 1133), (4, 8, 1345, 1207),
-        (5, 7, 2209, 970), (6, 5, 512, 597), (7, 0, 596, 810),
+        (2, 0, 0, 1096), (3, 1, 621, 82), (4, 3, 0, 57), (4, 8, 87, 560),
+        (5, 7, 8, 334), (6, 5, 144, 291), (7, 0, 43, 707),
     ):
       planet = ORRERY_SPECS[idx][0]
       self.assertIn(planet.slug, MOONS)

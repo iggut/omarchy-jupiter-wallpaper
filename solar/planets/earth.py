@@ -380,7 +380,8 @@ class EarthWallpaper(PlanetWallpaper):
   status = "production"
   subtitle = "3D rotating continents, Arctic/Antarctic ice, live city lights, cyclones, aurora & Luna"
   loop_frames = SYSTEM_FRAMES
-  moon_frames = surface_frames = 3 * LOOP_FRAMES
+  moon_frames = SYSTEM_FRAMES
+  surface_frames = 3 * LOOP_FRAMES
   axial_tilt_deg = -23.4
   companion_count = 1
   companion_order = (0,)

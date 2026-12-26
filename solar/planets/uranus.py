@@ -30,8 +30,10 @@ from ..surface import SurfaceMap, limb_shading_svg, render_eye_pair, rotating_cl
 from ..theme import ThemePalette, mix
 
 RING_RY_RATIO = 0.21
-URANUS_RING_BANDS = ((242, 246, .20), (251, 256, .26), (262, 268, .34),
-                     (274, 281, .42), (290, 308, .58), (310, 326, .16))
+URANUS_RING_BANDS = (
+    (242, 246, .14), (251, 256, .18), (262, 268, .24),
+    (274, 281, .30), (290, 306, .46), (310, 326, .06),
+)
 
 # latitude height, half width, arc travelled per turn, phase, amplitude, wash attr
 URANUS_BELTS = [
@@ -104,7 +106,7 @@ def _vertical_ring(
     pal: ThemePalette,
     ids: SvgIds,
     detail: str,
-    shadow: str = "",
+    shadow_d: str = "",
     ring_scale: float = 1.0,
 ) -> str:
   if ring_scale <= 0:
@@ -130,20 +132,21 @@ def _vertical_ring(
     pts = [(rx * cos(start + (end - start) * j / steps), rx * RING_RY_RATIO * sin(start + (end - start) * j / steps)) for j in range(steps + 1)]
     return strokes("M" + " ".join(f"{x:.2f},{y:.2f}" for x, y in pts), color, sw, op)
 
-  parts = [
-      ring_arc(326, 3, pal.ink, .68),
-      band(242, 246, pal.slate_3, 0.28 + shimmer),
-      band(251, 256, pal.periwinkle, 0.36 + shimmer),
-      band(262, 268, pal.frost, 0.48 + shimmer),
-      band(274, 281, pal.ice, 0.58 - shimmer),
-      band(290, 304, pal.frost, 0.80 + shimmer, ecc_var=6.5),
-      band(310, 326, pal.ice, 0.18 + shimmer * 0.5),
-  ]
+  band_specs = (
+      (242, 246, pal.slate_3, 0.28 + shimmer, 0.0),
+      (251, 256, pal.periwinkle, 0.36 + shimmer, 0.0),
+      (262, 268, pal.frost, 0.48 + shimmer, 0.0),
+      (274, 281, pal.ice, 0.58 - shimmer, 0.0),
+      (290, 304, pal.frost, 0.80 + shimmer, 6.5),
+      (310, 326, pal.ice, 0.18 + shimmer * 0.5, 0.0),
+  )
+  outer_border = ring_arc(326, 3, pal.ink, .68)
+  lit_parts = [band(ri, ro, col, op, ev) for ri, ro, col, op, ev in band_specs]
   if hero:
-    parts.append(ring_arc(265, 0.9, pal.cut_highlight, 0.44))
-    parts.append(ring_arc(277.5, 1.0, pal.ice, 0.52))
-    parts.append(ring_arc(298, 1.85, pal.cut_highlight, 0.68))
-    parts.append(ring_arc(304, 1.0, pal.catchlight, 0.54))
+    lit_parts.append(ring_arc(265, 0.9, pal.cut_highlight, 0.44))
+    lit_parts.append(ring_arc(277.5, 1.0, pal.ice, 0.52))
+    lit_parts.append(ring_arc(298, 1.85, pal.cut_highlight, 0.68))
+    lit_parts.append(ring_arc(304, 1.0, pal.catchlight, 0.54))
 
     for k in range(3):
       az0 = (tau * k / 3.0 + w_slow / 3.0) % tau
@@ -174,7 +177,7 @@ def _vertical_ring(
           hw = (7.2 + w_e * 0.55) * env
           oa.append(((r_mid + hw) * cos(t), (r_mid + hw) * RING_RY_RATIO * sin(t)))
           ia.append(((r_mid - hw) * cos(t), (r_mid - hw) * RING_RY_RATIO * sin(t)))
-        parts.append(path(pts_d(oa + ia[::-1]), pal.catchlight, 0.30))
+        lit_parts.append(path(pts_d(oa + ia[::-1]), pal.catchlight, 0.30))
 
     if front:
       glint_tracks = (
@@ -189,7 +192,7 @@ def _vertical_ring(
         gx, gy = rr * cos(ang), rr * RING_RY_RATIO * sin(ang)
         pulse = _q(sin(pi * tp) ** 1.2)
         if pulse > 0.03:
-          parts.append(
+          lit_parts.append(
               group(
                   f"translate({gx:.2f} {gy:.2f}) scale({gr * pulse:.3f})",
                   f'<path fill="{pal.catchlight}" fill-opacity="{0.92 * pulse:.3f}" '
@@ -197,18 +200,21 @@ def _vertical_ring(
               )
           )
 
-  svg = "".join(parts)
-  if shadow:
-    clip_id = ids.i("ufront_clip" if front else "uback_clip")
-    clip_bands = (
-        band(242, 246, pal.ink, 1.0)
-        + band(251, 256, pal.ink, 1.0)
-        + band(262, 268, pal.ink, 1.0)
-        + band(274, 281, pal.ink, 1.0)
-        + band(290, 304, pal.ink, 1.0, ecc_var=6.5)
-        + band(310, 326, pal.ink, 1.0)
+  lit_svg = "".join(lit_parts)
+  if shadow_d:
+    dark_svg = "".join(band(ri, ro, mix(pal.ink, col, 0.14), op, ev) for ri, ro, col, op, ev in band_specs)
+    lit_clip = ids.i("ufront_lit" if front else "uback_lit")
+    sh_clip = ids.i("ufront_sh" if front else "uback_sh")
+    svg = (
+        outer_border
+        + f'<clipPath id="{lit_clip}" clip-rule="evenodd">'
+          f'<path clip-rule="evenodd" d="M-400 -400 H400 V400 H-400 Z {shadow_d}"/></clipPath>'
+        + f'<clipPath id="{sh_clip}"><path d="{shadow_d}"/></clipPath>'
+        + f'<g clip-path="url(#{lit_clip})">{lit_svg}</g>'
+        + f'<g clip-path="url(#{sh_clip})">{dark_svg}</g>'
     )
-    svg += f'<clipPath id="{clip_id}">{clip_bands}</clipPath><g clip-path="url(#{clip_id})">{shadow}</g>'
+  else:
+    svg = outer_border + lit_svg
   return group(f"rotate(82) scale({ring_scale:.4f})", svg) if ring_scale != 1.0 else group("rotate(82)", svg)
 
 
@@ -222,24 +228,30 @@ def _uranus_current(i: int, w_slow: float, cut_url: str, pal: ThemePalette, deta
   rho = sqrt(max(1.0, RADIUS * RADIUS - height * height))
   inv_rho = 1.0 / rho
   limb = pi * rho * 0.5
-  inv_tr = 1.0 / travel
+  circ = tau * rho
+  n_waves = max(3, round(circ / travel))
+  step = circ / n_waves
   r2 = float(RADIUS * RADIUS)
   rolls = []
   accents = []
-  span = ceil(limb * inv_tr) + 3
   flip = 1.0 if i in (1, 3, 5, 8) else -1.0
+  # Co-rotate zonal bands at the exact spherical spin rate (Uranus is
+  # retrograde via negative w_slow from surface_frame).
   for side, offset in ((-1, 0.0), (1, 0.5)):
-    for k in range(-span, span + 1):
-      u0 = travel * (k + (w_slow - ph) / tau + offset)
-      if abs(u0) > limb + travel:
-        continue
-      life = 0.5 + 0.5 * sin(0.016 * u0 + 1.3 * ph + side - w_slow)
-      reach = (0.19 + 0.07 * cos(0.032 * u0 - ph - w_slow)) * travel
-      depth = (3.4 + 2.6 * life) * amp
-      strength = (0.40 + 2.65 * life ** 1.7) * side * flip
-      v0 = side * (half + depth * (0.03 + 0.14 * cos(u0 * 0.025 - w_slow + ph)))
-      rolls.append((u0, v0, reach, depth, 1.0 / reach, 1.0 / depth, 2.2 * reach, strength))
-      accents.append((u0, v0, reach, strength))
+    for k in range(n_waves):
+      lon0_co = tau * (k + offset) / n_waves - ph / n_waves
+      lon_s = ((lon0_co + w_slow + pi) % tau) - pi
+      for wrap in (0.0, -tau, tau):
+        u0 = rho * (lon_s + wrap)
+        if abs(u0) > limb + step:
+          continue
+        life = 0.5 + 0.5 * sin(3.0 * lon0_co + 1.3 * ph + side - w_slow)
+        reach = (0.19 + 0.07 * cos(6.0 * lon0_co - ph - w_slow)) * step
+        depth = (3.4 + 2.6 * life) * amp
+        strength = (0.40 + 2.65 * life ** 1.7) * side * flip
+        v0 = side * (half + depth * (0.03 + 0.14 * cos(5.0 * lon0_co - w_slow + ph)))
+        rolls.append((u0, v0, reach, depth, 1.0 / reach, 1.0 / depth, 2.2 * reach, strength))
+        accents.append((u0, v0, reach, strength, lon0_co))
 
   _cos, _sin, _exp, _sqrt = cos, sin, exp, sqrt
   _rolls = rolls
@@ -258,13 +270,14 @@ def _uranus_current(i: int, w_slow: float, cut_url: str, pal: ThemePalette, deta
     z = _cos(lon)
     if z < 0.0:
       z = 0.0
-    q = tau * u * inv_tr - w_slow + ph
+    lon_co = lon - w_slow
+    q = n_waves * lon_co + ph
     swell = (
-        2.2 * amp * _sin(0.024 * u - w_slow + ph)
-        + 1.0 * amp * _cos(0.056 * u - 2.0 * w_slow)
+        2.2 * amp * _sin(5.0 * lon_co + ph)
+        + 1.0 * amp * _cos(12.0 * lon_co)
         + 0.55 * amp * _sin(2.0 * q + 0.04 * v)
     )
-    width = 1.0 + 0.15 * _sin(q + 0.5) + 0.09 * _cos(0.042 * u - w_slow + ph)
+    width = 1.0 + 0.15 * _sin(q + 0.5) + 0.09 * _cos(9.0 * lon_co + ph)
     y = height + (v * width + swell) * (0.72 + 0.28 * z) - 0.055 * rho * (1.0 - z)
     xr = r2 - y * y
     base_x = _sqrt(xr) if xr > 0.0 else 0.0
@@ -285,11 +298,11 @@ def _uranus_current(i: int, w_slow: float, cut_url: str, pal: ThemePalette, deta
   if hero and i not in (0, 9):
     hi_col = mix(pal.cut_highlight, pal.ice, 0.35)
     sh_col = mix(pal.slate_2, pal.mint, 0.30)
-    for u0, v0, rx, turn in accents:
+    for u0, v0, rx, turn, lon0_co in accents:
       side = copysign(1.0, v0)
       wind = copysign(1.0, turn) * side
       length = rx * 1.9
-      strength = 0.42 + 0.58 * sin(u0 * 0.018 + ph - w_slow)
+      strength = 0.42 + 0.58 * sin(4.0 * lon0_co + ph - w_slow)
       outer, inner = [], []
       n_curl = 52
       for j in range(n_curl + 1):
@@ -302,14 +315,6 @@ def _uranus_current(i: int, w_slow: float, cut_url: str, pal: ThemePalette, deta
         inner.append(project(u, v + side * h))
       res += path(pts_d(outer + inner[::-1]), hi_col if side < 0 else sh_col, 0.26 + 0.28 * strength)
   return res
-
-
-def _vertical_ring_shadow(pal: ThemePalette) -> str:
-  """Subtle translucent ring shadow cast across Uranus's sunlit ice deck."""
-  steps = 48
-  outer = [(232.0 * cos(pi * j / steps), 10.0 + 36.0 * sin(pi * j / steps)) for j in range(steps + 1)]
-  inner = [(232.0 * cos(pi * j / steps), -6.0 + 32.0 * sin(pi * j / steps)) for j in range(steps + 1)]
-  return path(pts_d(outer + inner[::-1]), pal.ink, 0.22)
 
 
 def _berg_storm_and_hood(w_slow: float, w_fast: float, pal: ThemePalette, detail: str) -> str:
@@ -327,8 +332,8 @@ def _berg_storm_and_hood(w_slow: float, w_fast: float, pal: ThemePalette, detail
   ):
     pts = [
         (
-            rx * (1.0 + 0.03 * sin(4 * (tau * j / n - w_slow))) * cos(tau * j / n),
-            cy + ry * (1.0 + 0.03 * sin(4 * (tau * j / n - w_slow))) * sin(tau * j / n),
+            rx * (1.0 + 0.03 * sin(4 * (tau * j / n + w_slow))) * cos(tau * j / n),
+            cy + ry * (1.0 + 0.03 * sin(4 * (tau * j / n + w_slow))) * sin(tau * j / n),
         )
         for j in range(n)
     ]
@@ -514,7 +519,7 @@ class UranusWallpaper(PlanetWallpaper):
   status = "production"
   subtitle = "98° sideways ice giant, eccentric Epsilon ring & 7 dark-ink moons"
   loop_frames = SYSTEM_FRAMES
-  moon_frames = 6 * FAST_FRAMES
+  moon_frames = SYSTEM_FRAMES
   surface_frames = 3 * FAST_FRAMES
   axial_tilt_deg = 0.0
   companion_count = len(MOONS)
@@ -549,11 +554,12 @@ class UranusWallpaper(PlanetWallpaper):
     p = render_cut_grad(palette, ids)
     c_url = ids.url("cut")
     ring_sun = Sun(sun.angle - 82.0, sun.elevation)
-    globe_shadow, ring_shadow = ring_sun.ring_shadows(
+    globe_shadow, _ = ring_sun.ring_shadows(
         RING_RY_RATIO, ring_scale, palette.ink, bands=URANUS_RING_BANDS, max_r=360, steps=180 if hero else 90
     )
-    back_ring = _vertical_ring(False, w_slow, w_fast, palette, ids, d_key, ring_shadow, ring_scale=ring_scale)
-    front_ring = _vertical_ring(True, w_slow, w_fast, palette, ids, d_key, ring_shadow, ring_scale=ring_scale)
+    umbra_d = ring_sun.ring_umbra_d(RING_RY_RATIO, ring_scale, max_r=360)
+    back_ring = _vertical_ring(False, w_slow, w_fast, palette, ids, d_key, umbra_d, ring_scale=ring_scale)
+    front_ring = _vertical_ring(True, w_slow, w_fast, palette, ids, d_key, umbra_d, ring_scale=ring_scale)
 
     deep_teal = mix(palette.slate_2, palette.mint, 0.34)
     sa = radians(sun.angle)
@@ -572,7 +578,7 @@ class UranusWallpaper(PlanetWallpaper):
     )
     bands = "".join(_uranus_current(i, w_slow, c_url, palette, d_key) for i in range(len(ORRERY_BELTS)))
     bands += _berg_storm_and_hood(w_slow, w_fast, palette, d_key)
-    inner += group("rotate(82)", bands + globe_shadow)
+    inner += group("rotate(82)", bands)
     if hero:
       rim_op = _q(0.50 + 0.10 * sin(w_fast))
       inner += group(
@@ -581,7 +587,7 @@ class UranusWallpaper(PlanetWallpaper):
           f'stroke-dasharray="260 1200" stroke-dashoffset="-130" stroke-linecap="round" stroke-opacity="{rim_op:.3f}"/>',
       )
     inner += limb_shading_svg(RADIUS, palette, ids, "limb", max_op=0.60, sun=sun)
-    inner += illumination + "</g>"
+    inner += illumination + (group("rotate(82)", globe_shadow) if globe_shadow else "") + "</g>"
     return p + back_ring + inner + limb_outline(palette) + front_ring
 
   def render_companions(

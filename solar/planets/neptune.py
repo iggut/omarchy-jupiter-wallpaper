@@ -127,30 +127,35 @@ def _neptune_current(i: int, w_slow: float, w_fast: float, cut_url: str, pal: Th
   rho = sqrt(max(1.0, RADIUS * RADIUS - height * height))
   inv_rho = 1.0 / rho
   limb = pi * rho * 0.5
-  inv_tr = 1.0 / travel
+  circ = tau * rho
+  n_waves = max(3, round(circ / travel))
+  step = circ / n_waves
   r2 = float(RADIUS * RADIUS)
   rolls = []
   accents = []
-  span = ceil(limb * inv_tr) + 3
   flip = 1.0 if i in (0, 2, 5, 7) else -1.0
+  # Co-rotate zonal jets on the 360° sphere with exact integer harmonics.
   for side, offset in ((-1, 0.0), (1, 0.48)):
-    for k in range(-span, span + 1):
-      u0 = travel * (k + (w_slow - ph) / tau + offset)
-      u0 += 0.040 * travel * sin(0.032 * u0 + side + ph)
-      if abs(u0) > limb + travel:
-        continue
-      life = 0.5 + 0.5 * sin(0.018 * u0 + 1.5 * ph + side * 1.4 - w_slow)
-      bend = 0.5 + 0.5 * cos(0.048 * u0 - ph + side - w_slow)
-      reach = (0.13 + 0.095 * bend) * travel
-      depth = (4.6 + 3.8 * life + 3.2 * bend) * amp
-      strength = (0.62 + 5.45 * life ** 1.85) * side * flip
-      v0 = side * (half + depth * (-0.02 + 0.16 * cos(u0 * 0.029 - w_slow + ph)))
-      rolls.append((u0, v0, reach, depth, 1.0 / reach, 1.0 / depth, 2.4 * reach, strength))
-      accents.append((u0, v0, reach, strength))
-      if (i, side) in ((1, -1), (2, 1), (4, -1), (5, 1)):
-        r_rx = 0.48 * reach
-        r_ry = 0.68 * depth
-        rolls.append((u0 - reach * 0.92, v0 * 0.93, r_rx, r_ry, 1.0 / r_rx, 1.0 / r_ry, 2.4 * r_rx, -0.52 * strength))
+    for k in range(n_waves):
+      lon0_co = tau * (k + offset) / n_waves - ph / n_waves
+      lon0_co += 0.040 * (tau / n_waves) * sin(3.0 * lon0_co + side + ph)
+      lon_s = ((lon0_co + w_slow + pi) % tau) - pi
+      for wrap in (0.0, -tau, tau):
+        u0 = rho * (lon_s + wrap)
+        if abs(u0) > limb + step:
+          continue
+        life = 0.5 + 0.5 * sin(4.0 * lon0_co + 1.5 * ph + side * 1.4 - w_slow)
+        bend = 0.5 + 0.5 * cos(11.0 * lon0_co - ph + side - w_slow)
+        reach = (0.13 + 0.095 * bend) * step
+        depth = (4.6 + 3.8 * life + 3.2 * bend) * amp
+        strength = (0.62 + 5.45 * life ** 1.85) * side * flip
+        v0 = side * (half + depth * (-0.02 + 0.16 * cos(6.0 * lon0_co - w_slow + ph)))
+        rolls.append((u0, v0, reach, depth, 1.0 / reach, 1.0 / depth, 2.4 * reach, strength))
+        accents.append((u0, v0, reach, strength, lon0_co))
+        if (i, side) in ((1, -1), (2, 1), (4, -1), (5, 1)):
+          r_rx = 0.48 * reach
+          r_ry = 0.68 * depth
+          rolls.append((u0 - reach * 0.92, v0 * 0.93, r_rx, r_ry, 1.0 / r_rx, 1.0 / r_ry, 2.4 * r_rx, -0.52 * strength))
 
   _cos, _sin, _exp, _sqrt = cos, sin, exp, sqrt
   _rolls = rolls
@@ -169,14 +174,15 @@ def _neptune_current(i: int, w_slow: float, w_fast: float, cut_url: str, pal: Th
     z = _cos(lon)
     if z < 0.0:
       z = 0.0
-    q = tau * u * inv_tr - w_slow + ph
+    lon_co = lon - w_slow
+    q = n_waves * lon_co + ph
     swell = (
-        3.4 * _sin(0.030 * u - w_slow + ph * 0.7)
-        + 1.6 * _sin(0.068 * u - 2.0 * w_slow - ph)
+        3.4 * _sin(7.0 * lon_co + ph * 0.7)
+        + 1.6 * _sin(15.0 * lon_co - ph)
         + 1.0 * _sin(2.0 * q + 0.06 * v)
-        + 0.45 * _sin(0.16 * u - 4.0 * w_slow + ph)
+        + 0.45 * _sin(35.0 * lon_co + ph)
     )
-    width = 1.0 + 0.19 * _sin(q + 0.8) + 0.15 * _cos(0.048 * u - w_slow + ph) + 0.09 * _sin(3.0 * q - 0.1 * v)
+    width = 1.0 + 0.19 * _sin(q + 0.8) + 0.15 * _cos(11.0 * lon_co + ph) + 0.09 * _sin(3.0 * q - 0.1 * v)
     y = height + (v * width + amp * swell) * (0.72 + 0.28 * z) - 0.08 * rho * (1.0 - z)
     xr = r2 - y * y
     base_x = _sqrt(xr) if xr > 0.0 else 0.0
@@ -197,11 +203,11 @@ def _neptune_current(i: int, w_slow: float, w_fast: float, cut_url: str, pal: Th
 
   if hero:
     if i not in (0, 9):
-      for u0, v0, rx, turn in accents:
+      for u0, v0, rx, turn, lon0_co in accents:
         side = copysign(1.0, v0)
         wind = copysign(1.0, turn) * side
         length = rx * 2.05
-        strength = 0.48 + 0.52 * sin(u0 * 0.02 + ph - w_slow)
+        strength = 0.48 + 0.52 * sin(4.0 * lon0_co + ph - w_slow)
         outer, inner = [], []
         n_curl = 68
         for j in range(n_curl + 1):
@@ -216,38 +222,44 @@ def _neptune_current(i: int, w_slow: float, w_fast: float, cut_url: str, pal: Th
         res += path(pts_d(outer + inner[::-1]), ink, op)
     # High-altitude bright methane-ice cirrus filaments with offset Voyager-2 cloud shadow relief
     if i in (1, 3, 5, 6, 8):
-      for k in range(-span, span + 1):
-        c = travel * (k + (w_slow - ph) / tau + 0.62)
-        if abs(c) > limb + travel:
-          continue
-        fade = 0.48 + 0.52 * cos(c * 0.025 + ph)
-        a_pts, b_pts, sa_pts, sb_pts = [], [], [], []
-        for j in range(37):
-          t = j / 18.0 - 1.0
-          u = c + travel * 0.25 * t
-          v = -half * 0.35 + 1.9 * sin(3.5 * t + w_slow + ph)
-          h = (1.0 - t * t) ** 1.75 * 1.65
-          a_pts.append(project(u, v - h))
-          b_pts.append(project(u, v + h))
-          sa_pts.append(project(u - 1.2, v + 2.4 - h * 0.9))
-          sb_pts.append(project(u - 1.2, v + 2.4 + h * 0.9))
-        res += path(pts_d(sa_pts + sb_pts[::-1]), pal.ink, 0.30 * fade)
-        res += path(pts_d(a_pts + b_pts[::-1]), pal.catchlight, 0.58 * fade)
+      for k in range(n_waves):
+        lon_c_co = tau * (k + 0.62) / n_waves - ph / n_waves
+        lon_c = ((lon_c_co + w_slow + pi) % tau) - pi
+        for wrap in (0.0, -tau, tau):
+          c = rho * (lon_c + wrap)
+          if abs(c) > limb + step:
+            continue
+          fade = 0.48 + 0.52 * cos(5.0 * lon_c_co + ph)
+          a_pts, b_pts, sa_pts, sb_pts = [], [], [], []
+          for j in range(37):
+            t = j / 18.0 - 1.0
+            u = c + step * 0.25 * t
+            v = -half * 0.35 + 1.9 * sin(3.5 * t + w_slow + ph)
+            h = (1.0 - t * t) ** 1.75 * 1.65
+            a_pts.append(project(u, v - h))
+            b_pts.append(project(u, v + h))
+            sa_pts.append(project(u - 1.2, v + 2.4 - h * 0.9))
+            sb_pts.append(project(u - 1.2, v + 2.4 + h * 0.9))
+          res += path(pts_d(sa_pts + sb_pts[::-1]), pal.ink, 0.30 * fade)
+          res += path(pts_d(a_pts + b_pts[::-1]), pal.catchlight, 0.58 * fade)
     if i in (2, 4, 7):
-      for k in range(-span, span + 1):
-        c = travel * (k + (w_slow - ph) / tau + 0.25)
-        if abs(c) > limb + travel:
-          continue
-        swoop = 0.52 + 0.48 * sin(c * 0.02 + ph)
-        a_pts, b_pts = [], []
-        for j in range(49):
-          t = j / 24.0 - 1.0
-          u = c + travel * 0.27 * t
-          v = half * (0.14 + 0.30 * sin(3.0 * t + ph + w_slow) + 0.10 * sin(6.0 * t + w_slow))
-          h = (1.0 - t * t) ** 2 * half * 0.15
-          a_pts.append(project(u, v - h))
-          b_pts.append(project(u, v + h))
-        res += path(pts_d(a_pts + b_pts[::-1]), pal.ink, 0.18 + 0.46 * swoop)
+      for k in range(n_waves):
+        lon_c_co = tau * (k + 0.25) / n_waves - ph / n_waves
+        lon_c = ((lon_c_co + w_slow + pi) % tau) - pi
+        for wrap in (0.0, -tau, tau):
+          c = rho * (lon_c + wrap)
+          if abs(c) > limb + step:
+            continue
+          swoop = 0.52 + 0.48 * sin(4.0 * lon_c_co + ph)
+          a_pts, b_pts = [], []
+          for j in range(49):
+            t = j / 24.0 - 1.0
+            u = c + step * 0.27 * t
+            v = half * (0.14 + 0.30 * sin(3.0 * t + ph + w_slow) + 0.10 * sin(6.0 * t + w_slow))
+            h = (1.0 - t * t) ** 2 * half * 0.15
+            a_pts.append(project(u, v - h))
+            b_pts.append(project(u, v + h))
+          res += path(pts_d(a_pts + b_pts[::-1]), pal.ink, 0.18 + 0.46 * swoop)
   return res
 
 
@@ -502,7 +514,7 @@ def _adams_ring_arcs(front: bool, w_slow: float, w_fast: float, pal: ThemePalett
   )
   out = []
   for idx, (offset, span, weight) in enumerate(arcs_spec):
-    az0 = (offset + w_slow) % tau
+    az0 = (offset - w_slow) % tau
     # Split arc cleanly across front (0..pi) vs back (pi..tau)
     segs = []
     for k in range(20):
@@ -734,7 +746,7 @@ class NeptuneWallpaper(PlanetWallpaper):
   status = "production"
   subtitle = "Supersonic cobalt jets, GRS-grade Great Dark Spot, Scooter & Triton plume"
   loop_frames = SYSTEM_FRAMES
-  moon_frames = 6 * FAST_FRAMES
+  moon_frames = SYSTEM_FRAMES
   surface_frames = 3 * FAST_FRAMES
   axial_tilt_deg = -16.0
   companion_count = len(MOONS)

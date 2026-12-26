@@ -108,8 +108,10 @@ class SolarSystemTests(unittest.TestCase):
         self.assertGreater(hypot(x-u, y-v), r+s+margin, frame)
 
   def test_orbits_sun_and_moons_keep_their_own_clocks(self) -> None:
+    from solar.planets.solar_system import ASTEROID_FRAMES
     self.assertEqual(self.ss.loop_frames, 96 * FPS)
-    self.assertEqual([spec[3] for spec in ORRERY_SPECS], [2, 1, 1, 1, 1, 1, 1, 1])
+    self.assertEqual(ASTEROID_FRAMES, self.ss.loop_frames)
+    self.assertEqual([spec[3] for spec in ORRERY_SPECS], [3, 2, 1, 1, 1, 1, 1, 1])
     # Sample well into the second half, away from any clock boundary.
     frame = 71 * FPS + 5
     fast = frame % FAST_FRAMES
@@ -158,9 +160,14 @@ class SolarSystemTests(unittest.TestCase):
       self.assertEqual(scene.index(disc) < scene.index(mercury), depth >= 0)
 
   def test_planet_spin_order_and_retrograde_clock(self) -> None:
+    self.assertEqual(SPIN_TURNS[4], SPIN_TURNS[5])
     self.assertGreater(SPIN_TURNS[4], SPIN_TURNS[7])
+    self.assertEqual(SPIN_TURNS[7], SPIN_TURNS[6])
     self.assertGreater(SPIN_TURNS[7], SPIN_TURNS[2])
-    self.assertGreater(SPIN_TURNS[2], SPIN_TURNS[0])
+    self.assertEqual(SPIN_TURNS[2], SPIN_TURNS[3])
+    self.assertGreater(SPIN_TURNS[2], SPIN_TURNS[1])
+    self.assertGreater(SPIN_TURNS[1], SPIN_TURNS[0])
+    self.assertGreaterEqual(SPIN_TURNS[0], 1)
     for idx, (planet, *_) in enumerate(ORRERY_SPECS):
       with self.subTest(planet=planet.slug):
         self.assertEqual(surface_frame(planet, 0), surface_frame(planet, self.ss.loop_frames))

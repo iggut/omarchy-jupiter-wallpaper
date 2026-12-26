@@ -152,31 +152,36 @@ def _saturn_current(
     return ""
   inv_rho = 1.0 / rho
   limb = pi * rho * 0.5
-  inv_tr = 1.0 / travel
+  circ = tau * rho
+  n_waves = max(3, round(circ / travel))
+  step = circ / n_waves
   inv_pr2 = 1.0 / (POLAR_RY * POLAR_RY)
 
   rolls = []
   accents = []
-  span = ceil(limb * inv_tr) + 3
   flip = 1.0 if i in (0, 3, 5, 7) else -1.0
+  # Co-rotate zonal bands on the 360° sphere with exact integer harmonics.
   for side, offset in ((-1, 0.0), (1, 0.5)):
-    for k in range(-span, span + 1):
-      u0 = travel * (k + (w_slow - ph) / tau + offset)
-      u0 += 0.036 * travel * sin(0.029 * u0 + side + ph)
-      if abs(u0) > limb + travel:
-        continue
-      life = 0.5 + 0.5 * sin(0.017 * u0 + 1.5 * ph + side * 1.3 - w_slow)
-      bend = 0.5 + 0.5 * cos(0.046 * u0 - ph + side - w_slow)
-      reach = (0.14 + 0.09 * bend) * travel
-      depth = (3.8 + 3.0 * life + 2.4 * bend) * amplitude
-      strength = (0.55 + 4.35 * life ** 1.8) * side * flip
-      v0 = side * (half + depth * (-0.02 + 0.16 * cos(u0 * 0.029 - w_slow + ph)))
-      rolls.append((u0, v0, reach, depth, 1.0 / reach, 1.0 / depth, 2.3 * reach, strength))
-      accents.append((u0, v0, reach, strength))
-      if (i, side) in ((2, 1), (3, -1), (4, -1), (6, 1)):
-        r_rx = 0.48 * reach
-        r_ry = 0.68 * depth
-        rolls.append((u0 - reach * 0.92, v0 * 0.92, r_rx, r_ry, 1.0 / r_rx, 1.0 / r_ry, 2.3 * r_rx, -0.52 * strength))
+    for k in range(n_waves):
+      lon0_co = tau * (k + offset) / n_waves - ph / n_waves
+      lon0_co += 0.036 * (tau / n_waves) * sin(3.0 * lon0_co + side + ph)
+      lon_s = ((lon0_co + w_slow + pi) % tau) - pi
+      for wrap in (0.0, -tau, tau):
+        u0 = rho * (lon_s + wrap)
+        if abs(u0) > limb + step:
+          continue
+        life = 0.5 + 0.5 * sin(4.0 * lon0_co + 1.5 * ph + side * 1.3 - w_slow)
+        bend = 0.5 + 0.5 * cos(10.0 * lon0_co - ph + side - w_slow)
+        reach = (0.14 + 0.09 * bend) * step
+        depth = (3.8 + 3.0 * life + 2.4 * bend) * amplitude
+        strength = (0.55 + 4.35 * life ** 1.8) * side * flip
+        v0 = side * (half + depth * (-0.02 + 0.16 * cos(6.0 * lon0_co - w_slow + ph)))
+        rolls.append((u0, v0, reach, depth, 1.0 / reach, 1.0 / depth, 2.3 * reach, strength))
+        accents.append((u0, v0, reach, strength, lon0_co))
+        if (i, side) in ((2, 1), (3, -1), (4, -1), (6, 1)):
+          r_rx = 0.48 * reach
+          r_ry = 0.68 * depth
+          rolls.append((u0 - reach * 0.92, v0 * 0.92, r_rx, r_ry, 1.0 / r_rx, 1.0 / r_ry, 2.3 * r_rx, -0.52 * strength))
 
   _cos, _sin, _exp, _sqrt = cos, sin, exp, sqrt
   _rolls = rolls
@@ -196,14 +201,15 @@ def _saturn_current(
     z = _cos(lon)
     if z < 0.0:
       z = 0.0
-    q = tau * u * inv_tr - w_slow + ph
+    lon_co = lon - w_slow
+    q = n_waves * lon_co + ph
     swell = (
-        2.7 * _sin(0.026 * u - w_slow + ph * 0.7)
-        + 1.15 * _sin(0.061 * u - 2.0 * w_slow - ph)
+        2.7 * _sin(6.0 * lon_co + ph * 0.7)
+        + 1.15 * _sin(14.0 * lon_co - ph)
         + 0.78 * _sin(2.0 * q + 0.05 * v)
-        + 0.42 * _sin(0.145 * u - 3.0 * w_slow + ph)
+        + 0.42 * _sin(32.0 * lon_co + ph)
     )
-    width = 1.0 + 0.16 * _sin(q + 0.7) + 0.13 * _cos(0.044 * u - w_slow + ph) + 0.07 * _sin(3.0 * q - 0.08 * v)
+    width = 1.0 + 0.16 * _sin(q + 0.7) + 0.13 * _cos(10.0 * lon_co + ph) + 0.07 * _sin(3.0 * q - 0.08 * v)
     y = height + (v * width + amplitude * swell) * (0.72 + 0.28 * z) - 0.072 * rho * (1.0 - z)
     val = 1.0 - y * y * inv_pr2
     base_x = RADIUS * _sqrt(val) if val > 0.0 else 0.0
@@ -228,7 +234,7 @@ def _saturn_current(
   if i not in (0, 9) or not hero:
     res += _saturn_curl_accents(project, accents, ph, half, w_slow, pal, 68 if hero else 28)
   if i in (2, 4, 6) or (not hero and i in (7, 8)):
-    res += _saturn_split_jet(project, travel, limb, ph, half, w_slow, pal, steps=54 if hero else 30)
+    res += _saturn_split_jet(project, step, n_waves, rho, limb, ph, half, w_slow, pal, steps=54 if hero else 30)
   return res
 
 
@@ -236,11 +242,11 @@ def _saturn_curl_accents(project, accents, ph: float, half: float, w_slow: float
   out = ""
   warm_hi = mix(pal.cut_highlight, pal.gold, 0.36)
   warm_sh = mix(pal.cut_shadow, pal.ridge_dark, 0.28)
-  for u0, v0, rx, turn in accents:
+  for u0, v0, rx, turn, lon0_co in accents:
     side = copysign(1.0, v0)
     wind = copysign(1.0, turn) * side
-    length = rx * (2.1 + 0.52 * cos(u0 * 0.026 + ph))
-    strength = 0.48 + 0.52 * sin(u0 * 0.019 + ph - w_slow)
+    length = rx * (2.1 + 0.52 * cos(6.0 * lon0_co + ph))
+    strength = 0.48 + 0.52 * sin(4.0 * lon0_co + ph - w_slow)
     outer, inner = [], []
     for j in range(n + 1):
       t = j / n
@@ -255,25 +261,27 @@ def _saturn_curl_accents(project, accents, ph: float, half: float, w_slow: float
   return out
 
 
-def _saturn_split_jet(project, travel: float, limb: float, ph: float, half: float, w_slow: float, pal: ThemePalette, steps: int = 54) -> str:
+def _saturn_split_jet(project, step: float, n_waves: int, rho: float, limb: float, ph: float, half: float, w_slow: float, pal: ThemePalette, steps: int = 54) -> str:
   out = ""
-  span = ceil(limb / travel) + 3
   half_s = steps * 0.5
-  for k in range(-span, span + 1):
-    c = travel * (k + (w_slow - ph) / tau + 0.26)
-    if abs(c) > limb + travel:
-      continue
-    swoop = 0.52 + 0.48 * sin(c * 0.019 + ph)
-    width = travel * (0.30 + 0.11 * cos(c * 0.029 - w_slow + ph))
-    a, b = [], []
-    for j in range(steps + 1):
-      t = j / half_s - 1.0
-      u = c + width * t
-      v = half * (0.14 + 0.26 * sin(2.7 * t + ph - 0.026 * c + w_slow) + 0.08 * sin(5.5 * t + w_slow))
-      h = (1.0 - t * t) ** 2 * half * 0.15 * (1.0 + 0.38 * sin(4 * t + c * 0.025 - w_slow))
-      a.append(project(u, v - h))
-      b.append(project(u, v + h))
-    out += path(pts_d(a + b[::-1]), pal.ridge_dark, 0.18 + 0.38 * swoop)
+  for k in range(n_waves):
+    lon_c_co = tau * (k + 0.26) / n_waves - ph / n_waves
+    lon_c = ((lon_c_co + w_slow + pi) % tau) - pi
+    for wrap in (0.0, -tau, tau):
+      c = rho * (lon_c + wrap)
+      if abs(c) > limb + step:
+        continue
+      swoop = 0.52 + 0.48 * sin(4.0 * lon_c_co + ph)
+      width = step * (0.30 + 0.11 * cos(6.0 * lon_c_co - w_slow + ph))
+      a, b = [], []
+      for j in range(steps + 1):
+        t = j / half_s - 1.0
+        u = c + width * t
+        v = half * (0.14 + 0.26 * sin(2.7 * t + ph - 6.0 * lon_c_co + w_slow) + 0.08 * sin(5.5 * t + w_slow))
+        h = (1.0 - t * t) ** 2 * half * 0.15 * (1.0 + 0.38 * sin(4 * t + 6.0 * lon_c_co - w_slow))
+        a.append(project(u, v - h))
+        b.append(project(u, v + h))
+      out += path(pts_d(a + b[::-1]), pal.ridge_dark, 0.18 + 0.38 * swoop)
   return out
 
 
@@ -294,7 +302,7 @@ def _polar_hexagon(w_slow: float, w_fast: float, cut_url: str, pal: ThemePalette
       pts.append((rx * r_mod * cos(t), cy + ry * r_mod * sin(t)))
     return pts
 
-  h_phase = w_slow / 6.0  # Advance 1 symmetric facet per 16 s (6x calmer, seamless)
+  h_phase = -w_slow  # Rotate prograde locked to Saturn's spin (left-to-right on front edge)
   outer = hex_pts(82.0, 22.8, h_phase, 0.095)
   collar = hex_pts(66.0, 18.2, h_phase, 0.088)
   jet = hex_pts(51.0, 14.0, h_phase, 0.082)
@@ -950,7 +958,7 @@ class SaturnWallpaper(PlanetWallpaper):
   subtitle = "Silky oblate belts, swirling polar hexagon, Cassini-split rings & 9 dark-ink moons"
   axial_tilt_deg = SOLO_TILT
   loop_frames = SYSTEM_FRAMES
-  moon_frames = 3 * LOOP_FRAMES
+  moon_frames = SYSTEM_FRAMES
   surface_frames = LOOP_FRAMES
   companion_count = len(MOONS)
   companion_order = INTRO_ORDER

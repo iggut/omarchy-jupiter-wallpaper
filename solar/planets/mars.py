@@ -329,7 +329,8 @@ class MarsWallpaper(PlanetWallpaper):
   status = "production"
   subtitle = "3D Valles Marineris, Olympus Mons, dual spiral polar caps & Phobos/Deimos"
   loop_frames = SYSTEM_FRAMES
-  moon_frames = surface_frames = 3 * LOOP_FRAMES
+  moon_frames = SYSTEM_FRAMES
+  surface_frames = 3 * LOOP_FRAMES
   axial_tilt_deg = -14.0
   companion_count = len(MOONS)
   companion_order = (0, 1)

@@ -27,7 +27,7 @@ class Orbit(NamedTuple):
 # without varying the orbit radius or changing the direction of travel.
 TRACKS = {
     "earth": (Orbit(2, 322, 103, .45),),
-    "mars": (Orbit(3, 267, 87, .86), Orbit(2, 346, 160, 4.)),
+    "mars": (Orbit(5, 267, 87, .86), Orbit(3, 346, 160, 4.)),
     "jupiter": (
       Orbit(18, 243, 175.441, 5.85167, 0.75995, (
           (-0.12748, 0.02535, -0.00532, -0.033),

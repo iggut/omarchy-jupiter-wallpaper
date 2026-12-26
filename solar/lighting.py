@@ -133,6 +133,22 @@ class Sun:
         shadow += path(contour, ink, opacity)
     return (group(f"rotate({self.angle:.5f})", shadow) if shadow else ""), 0.
 
+  def ring_umbra_d(self, ratio: float, scale: float, *, max_r: float = 440) -> str:
+    """Return the SVG path data for the antisolar planet shadow ellipse on the ring plane."""
+    if scale <= 0:
+      return ""
+    rise = sqrt(1 - ratio**2)
+    a, b, sx = self.project(1, 0, 0)
+    c, d, sy = self.project(0, ratio, rise)
+    determinant = a*d - b*c
+    bearing = atan2(-sy, -sx)
+    points = []
+    for i in range(181):
+      t = pi*(i/180 - .5)
+      r = min(max_r, RADIUS/(scale*max(1e-6, hypot(sin(t), determinant*cos(t)))))
+      points.append((r*cos(t+bearing), ratio*r*sin(t+bearing)))
+    return pts_d(points)
+
   def ring_shadows(self, ratio: float, scale: float, ink: str, *, bands=None, max_r: float = 440,
                    steps: int = 240) -> tuple[str, str]:
     """Project the near half of each annulus onto the globe and its umbra back onto the rings."""
@@ -149,35 +165,41 @@ class Sun:
       # A ring circle in the solar view is an ellipse. At fixed v its
       # sunward half lies on the branch with positive line-of-sight depth.
       slope = (a*b + c*d) / across**2
-      # Resolve both sides of the projected annulus independently. Only
-      # the part between the sunlight and the globe can block the light.
+      fade_layers = 10 if steps >= 160 else 4
+      # Resolve both sides of the projected annulus independently and feather
+      # the shadow smoothly into the terminator using smoothstep cosine tiers.
       for inner, outer, opacity in ring_bands:
-        bound = min(RADIUS, outer*scale*across)
-        contours = []
-        for sign in (-1, 1):
-          def interval(v):
-            def edge(r):
-              extent = sqrt(max(0, (r*scale)**2 - (v/across)**2))
-              return slope*v + sign*abs(determinant)/across * extent
-            lo, hi = sorted((edge(inner), edge(outer)))
-            # For a ring outside the globe, depth cannot change sign
-            # inside the solar disc. Sample the portion inside that disc.
-            limit = sqrt(max(0, RADIUS**2 - v*v))
-            mid = (max(lo, -limit)+min(hi, limit))/2
-            depth = (sx*(d*mid-c*v) + sy*(a*v-b*mid))/determinant
-            return (lo, hi) if depth > 0 else (1, -1)
-          contours.append(self.footprint(-bound, bound, interval, steps))
-        if any(contours):
-          globe += path("".join(contours), ink, opacity)
-    # In ring-plane coordinates the planet's shadow is the antisolar
-    # half of an ellipse, with semimajor axis R / |normal dot sunlight|.
-    bearing = atan2(-sy, -sx)
-    points = []
-    for i in range(181):
-      t = pi*(i/180 - .5)
-      r = min(max_r, RADIUS/(scale*max(1e-6, hypot(sin(t), determinant*cos(t)))))
-      points.append((r*cos(t+bearing), ratio*r*sin(t+bearing)))
-    return group(f"rotate({self.angle:.5f})", globe), path(pts_d(points), ink, .81)
+        if opacity <= 0:
+          continue
+        previous = 0.0
+        for layer in range(fade_layers):
+          t = (layer + 1) / fade_layers
+          level = opacity * t * t * (3 - 2*t)
+          layer_op = (level - previous) / (1 - previous)
+          previous = level
+          min_cos = 0.06 + 0.40 * (layer / max(1, fade_layers - 1)) if fade_layers > 1 else 0.0
+          limit_r = RADIUS * sqrt(max(0.0, 1.0 - min_cos*min_cos))
+          if inner * scale * abs(determinant) >= limit_r:
+            break
+          bound = min(limit_r, outer*scale*across)
+          contours = []
+          for sign in (-1, 1):
+            def interval(v, _inner=inner, _outer=outer, _sign=sign):
+              def edge(r):
+                extent = sqrt(max(0, (r*scale)**2 - (v/across)**2))
+                return slope*v + _sign*abs(determinant)/across * extent
+              lo, hi = sorted((edge(_inner), edge(_outer)))
+              # For a ring outside the globe, depth cannot change sign
+              # inside the solar disc. Sample the portion inside that disc.
+              limit = sqrt(max(0, RADIUS**2 - v*v))
+              mid = (max(lo, -limit)+min(hi, limit))/2
+              depth = (sx*(d*mid-c*v) + sy*(a*v-b*mid))/determinant
+              return (lo, hi) if depth > 0 else (1, -1)
+            contours.append(self.footprint(-bound, bound, interval, steps, min_cos))
+          if any(contours):
+            globe += path("".join(contours), ink, layer_op)
+    umbra_d = self.ring_umbra_d(ratio, scale, max_r=max_r)
+    return (group(f"rotate({self.angle:.5f})", globe) if globe else ""), (path(umbra_d, ink, .81) if umbra_d else "")
 
 
 RING_BANDS = ((244, 274, .23), (275, 331, .63), (345, 372, .46),

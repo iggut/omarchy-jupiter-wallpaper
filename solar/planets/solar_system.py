@@ -28,7 +28,7 @@ ASTEROID_R = 481
 
 # Only the planets and their wakes follow the full orbital period.
 SUN_FRAMES = 48 * FPS
-ASTEROID_FRAMES = 48 * FPS
+ASTEROID_FRAMES = SYSTEM_FRAMES
 
 PLANETS = (
     MercuryWallpaper(), VenusWallpaper(), earth.EarthWallpaper(), mars.MarsWallpaper(),

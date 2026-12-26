@@ -157,31 +157,36 @@ def _current(i: int, w: float, color: str, storm_phase: float, pal: ThemePalette
   rho = sqrt(RADIUS * RADIUS - height * height)
   inv_rho = 1.0 / rho
   limb = pi * rho * 0.5
-  inv_tr = 1.0 / travel
+  circ = tau * rho
+  n_waves = max(3, round(circ / travel))
+  step = circ / n_waves
   r2 = float(RADIUS * RADIUS)
   rolls = []
   accents = []
-  span = ceil(limb * inv_tr) + 3
   flip = 1.0 if i in (0, 3, 6, 7) else -1.0
+  # Co-rotate zonal bands on the 360° sphere with exact integer harmonics.
   for side, offset in [(-1, 0), (1, 0.48)]:
-    for k in range(-span, span + 1):
-      u0 = travel * (k + (w - ph) / tau + offset)
-      u0 += 0.042 * travel * sin(0.033 * u0 + side + ph)
-      if abs(u0) > limb + travel:
-        continue
-      life = 0.5 + 0.5 * sin(0.019 * u0 + 1.8 * ph + side * 1.6 - w)
-      bend = 0.5 + 0.5 * cos(0.051 * u0 - ph + side - w)
-      reach = (0.123 + 0.104 * bend) * travel
-      depth = (5 + 4 * life + 4.3 * bend) * amplitude
-      strength = (0.65 + 6.35 * life ** 1.9) * side * flip
-      v0 = side * (half + depth * (-0.03 + 0.17 * cos(u0 * 0.031 - w + ph)))
-      rolls.append((u0, v0, reach, depth, 1.0 / reach, 1.0 / depth, 2.5 * reach, strength))
-      accents.append((u0, v0, reach, strength))
+    for k in range(n_waves):
+      lon0_co = tau * (k + offset) / n_waves - ph / n_waves
+      lon0_co += 0.042 * (tau / n_waves) * sin(3.0 * lon0_co + side + ph)
+      lon_s = ((lon0_co + w + pi) % tau) - pi
+      for wrap in (0.0, -tau, tau):
+        u0 = rho * (lon_s + wrap)
+        if abs(u0) > limb + step:
+          continue
+        life = 0.5 + 0.5 * sin(4.0 * lon0_co + 1.8 * ph + side * 1.6 - w)
+        bend = 0.5 + 0.5 * cos(11.0 * lon0_co - ph + side - w)
+        reach = (0.123 + 0.104 * bend) * step
+        depth = (5 + 4 * life + 4.3 * bend) * amplitude
+        strength = (0.65 + 6.35 * life ** 1.9) * side * flip
+        v0 = side * (half + depth * (-0.03 + 0.17 * cos(7.0 * lon0_co - w + ph)))
+        rolls.append((u0, v0, reach, depth, 1.0 / reach, 1.0 / depth, 2.5 * reach, strength))
+        accents.append((u0, v0, reach, strength, lon0_co))
 
-      if (i, side) in ((2, 1), (4, -1), (6, 1), (3, -1)):
-        r_rx = 0.48 * reach
-        r_ry = 0.67 * depth
-        rolls.append((u0 - reach * 0.94, v0 * 0.93, r_rx, r_ry, 1.0 / r_rx, 1.0 / r_ry, 2.5 * r_rx, -0.49 * strength))
+        if (i, side) in ((2, 1), (4, -1), (6, 1), (3, -1)):
+          r_rx = 0.48 * reach
+          r_ry = 0.67 * depth
+          rolls.append((u0 - reach * 0.94, v0 * 0.93, r_rx, r_ry, 1.0 / r_rx, 1.0 / r_ry, 2.5 * r_rx, -0.49 * strength))
 
   _cos, _sin, _exp, _sqrt = cos, sin, exp, sqrt
   _rolls = rolls
@@ -205,12 +210,13 @@ def _current(i: int, w: float, color: str, storm_phase: float, pal: ThemePalette
     z = _cos(longitude)
     if z < 0.0:
       z = 0.0
-    q = tau * u * inv_tr - w + ph
-    r = 0.031 * u - w + ph * 0.67
-    swell = 3.9 * _sin(r) + 1.6 * _sin(0.071 * u - 2.0 * w - ph)
-    swell += 1.18 * _sin(2.0 * q + 0.07 * v) + 0.74 * _sin(0.166 * u - 4.0 * w + ph + v * 0.18)
-    swell += 0.37 * _sin(0.29 * u - 6.0 * w + 0.3 * v + 2.0 * ph)
-    width = 1.0 + 0.20 * _sin(q + 0.9) + 0.18 * _cos(0.05 * u - w + ph) + 0.115 * _sin(3.0 * q - 0.1 * v)
+    lon_co = longitude - w
+    q = n_waves * lon_co + ph
+    r = 7.0 * lon_co + ph * 0.67
+    swell = 3.9 * _sin(r) + 1.6 * _sin(16.0 * lon_co - ph)
+    swell += 1.18 * _sin(2.0 * q + 0.07 * v) + 0.74 * _sin(37.0 * lon_co + ph + v * 0.18)
+    swell += 0.37 * _sin(64.0 * lon_co + 0.3 * v + 2.0 * ph)
+    width = 1.0 + 0.20 * _sin(q + 0.9) + 0.18 * _cos(11.0 * lon_co + ph) + 0.115 * _sin(3.0 * q - 0.1 * v)
     y = height + (v * width + amplitude * swell) * (0.7 + 0.3 * z) - 0.087 * rho * (1.0 - z)
     xr = r2 - y * y
     base_x = _sqrt(xr) if xr > 0.0 else 0.0
@@ -248,29 +254,32 @@ def _current(i: int, w: float, color: str, storm_phase: float, pal: ThemePalette
   if i not in (0, 5) or orrery:
     result += _curl_accents(project, accents, ph, half, w, pal, 86 if hero else 32)
   if i in (2, 4, 6) and (hero or i in (2, 4)):
-    result += _split_jet(project, travel, limb, ph, half, w, pal.ink, steps=96 if hero else 44)
+    result += _split_jet(project, step, n_waves, rho, limb, ph, half, w, pal.ink, steps=96 if hero else 44)
   if hero and i == 4:
     # Juno Equatorial Zone ammonia-ice plume crests & slate-blue hot-spot festoons
     festoon_col = mix(pal.slate_2, pal.periwinkle, 0.42)
-    for k in range(-span, span + 1):
-      c = travel * (k + (w - ph) / tau + 0.52)
-      if abs(c) > limb + travel:
-        continue
-      fade = 0.48 + 0.52 * sin(c * 0.022 + ph)
-      fa, fb, pa, pb = [], [], [], []
-      for j in range(37):
-        t = j / 18.0 - 1.0
-        u = c + travel * 0.24 * t
-        v_f = -half * 0.42 + 2.2 * sin(3.0 * t + ph - 0.028 * c + w)
-        h_f = (1.0 - t * t) ** 1.8 * half * 0.16
-        fa.append(project(u, v_f - h_f))
-        fb.append(project(u, v_f + h_f))
-        v_p = half * 0.18 + 1.8 * cos(2.6 * t + ph + w)
-        h_p = (1.0 - t * t) ** 1.7 * half * 0.18
-        pa.append(project(u, v_p - h_p))
-        pb.append(project(u, v_p + h_p))
-      result += path(pts_d(fa + fb[::-1]), festoon_col, _q(0.24 + 0.26 * fade))
-      result += path(pts_d(pa + pb[::-1]), pal.blush_bright, _q(0.22 + 0.24 * fade))
+    for k in range(n_waves):
+      lon_c_co = tau * (k + 0.52) / n_waves - ph / n_waves
+      lon_c = ((lon_c_co + w + pi) % tau) - pi
+      for wrap in (0.0, -tau, tau):
+        c = rho * (lon_c + wrap)
+        if abs(c) > limb + step:
+          continue
+        fade = 0.48 + 0.52 * sin(5.0 * lon_c_co + ph)
+        fa, fb, pa, pb = [], [], [], []
+        for j in range(37):
+          t = j / 18.0 - 1.0
+          u = c + step * 0.24 * t
+          v_f = -half * 0.42 + 2.2 * sin(3.0 * t + ph - 6.0 * lon_c_co + w)
+          h_f = (1.0 - t * t) ** 1.8 * half * 0.16
+          fa.append(project(u, v_f - h_f))
+          fb.append(project(u, v_f + h_f))
+          v_p = half * 0.18 + 1.8 * cos(2.6 * t + ph + w)
+          h_p = (1.0 - t * t) ** 1.7 * half * 0.18
+          pa.append(project(u, v_p - h_p))
+          pb.append(project(u, v_p + h_p))
+        result += path(pts_d(fa + fb[::-1]), festoon_col, _q(0.24 + 0.26 * fade))
+        result += path(pts_d(pa + pb[::-1]), pal.blush_bright, _q(0.22 + 0.24 * fade))
   return result
 
 
@@ -303,11 +312,11 @@ def _storm_wake(project, half: float, w: float, color: str, storm_phase: float, 
 
 def _curl_accents(project, accents, ph: float, half: float, w: float, pal: ThemePalette, n: int) -> str:
   result = ""
-  for u0, v0, rx, turn in accents:
+  for u0, v0, rx, turn, lon0_co in accents:
     side = copysign(1, v0)
     wind = copysign(1, turn) * side
-    length = rx * (2.1 + 0.55 * cos(u0 * 0.03 + ph))
-    strength = 0.51 + 0.49 * sin(u0 * 0.021 + 1.2 * ph - w)
+    length = rx * (2.1 + 0.55 * cos(7.0 * lon0_co + ph))
+    strength = 0.51 + 0.49 * sin(5.0 * lon0_co + 1.2 * ph - w)
     outer, inner = [], []
     for j in range(n + 1):
       t = j / n
@@ -326,25 +335,27 @@ def _curl_accents(project, accents, ph: float, half: float, w: float, pal: Theme
   return result
 
 
-def _split_jet(project, travel: float, limb: float, ph: float, half: float, w: float, ink_col: str, steps: int = 96) -> str:
+def _split_jet(project, step: float, n_waves: int, rho: float, limb: float, ph: float, half: float, w: float, ink_col: str, steps: int = 96) -> str:
   result = ""
-  span = ceil(limb / travel) + 3
   half_s = steps * 0.5
-  for k in range(-span, span + 1):
-    c = travel * (k + (w - ph) / tau + 0.24)
-    if abs(c) > limb + travel:
-      continue
-    swoop = 0.55 + 0.45 * sin(c * 0.021 + ph)
-    width = travel * (0.285 + 0.125 * cos(c * 0.033 - w + ph))
-    a, b = [], []
-    for j in range(steps + 1):
-      t = j / half_s - 1.0
-      u = c + width * t
-      v = half * (0.18 + 0.34 * sin(3 * t + ph - 0.035 * c + w) + 0.15 * sin(7 * t + w + ph))
-      h = (1 - t * t) ** 2 * half * 0.14 * (1 + 0.48 * sin(5 * t + c * 0.03 - w))
-      a.append(project(u, v - h))
-      b.append(project(u, v + h))
-    result += path(pts_d(a + b[::-1]), ink_col, 0.13 + 0.55 * swoop)
+  for k in range(n_waves):
+    lon_c_co = tau * (k + 0.24) / n_waves - ph / n_waves
+    lon_c = ((lon_c_co + w + pi) % tau) - pi
+    for wrap in (0.0, -tau, tau):
+      c = rho * (lon_c + wrap)
+      if abs(c) > limb + step:
+        continue
+      swoop = 0.55 + 0.45 * sin(5.0 * lon_c_co + ph)
+      width = step * (0.285 + 0.125 * cos(7.0 * lon_c_co - w + ph))
+      a, b = [], []
+      for j in range(steps + 1):
+        t = j / half_s - 1.0
+        u = c + width * t
+        v = half * (0.18 + 0.34 * sin(3 * t + ph - 8.0 * lon_c_co + w) + 0.15 * sin(7 * t + w + ph))
+        h = (1 - t * t) ** 2 * half * 0.14 * (1 + 0.48 * sin(5 * t + 7.0 * lon_c_co - w))
+        a.append(project(u, v - h))
+        b.append(project(u, v + h))
+      result += path(pts_d(a + b[::-1]), ink_col, 0.13 + 0.55 * swoop)
   return result
 
 
@@ -354,6 +365,7 @@ def _juno_polar_crown(w_slow: float, w_fast: float, pal: ThemePalette, detail: s
   cy = 196.0 if south else -196.0
   n = 84 if hero else 32
   phase_off = 1.4 if south else 0.0
+  spin_dir = -1.0 if south else 1.0
   layers = (
       (122.0, 26.0, mix(pal.cut_shadow, pal.periwinkle, 0.38), 0.36),
       (92.0, 19.0, mix(pal.mauve, pal.peach, 0.36), 0.30),
@@ -364,7 +376,7 @@ def _juno_polar_crown(w_slow: float, w_fast: float, pal: ThemePalette, detail: s
     pts = []
     for j in range(n):
       t = tau * j / n
-      mod = 1.0 + 0.03 * cos(5 * t - w_slow + phase_off)
+      mod = 1.0 + 0.03 * cos(5 * (t + spin_dir * w_slow) + phase_off)
       pts.append((rx * mod * cos(t), cy + ry * mod * sin(t)))
     out += path(pts_d(pts), col, op)
   if hero:

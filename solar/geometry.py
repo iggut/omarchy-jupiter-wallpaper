@@ -20,8 +20,8 @@ _CS_R, _SN_R = cos(radians(ROLL_DEG)), sin(radians(ROLL_DEG))
 # planets and the canvas edge throughout the 96-second loop.
 # Orbit radius, apparent globe radius, turns per loop, longitude.
 ORBITS = (
-    (177, 24, 2, 179),
-    (262, 36, 1, 85),
+    (177, 24, 3, 352),
+    (262, 36, 2, 294),
     (347, 44, 1, 229),
     (425, 32, 1, 293),
     (542, 96, 1, 155),
@@ -31,11 +31,13 @@ ORBITS = (
 )
 
 
-# Sidereal periods in hours, averaged for the gas giants. Compress the
-# range for legibility and round to whole turns for the wallpaper seam.
+# Visible rotation periods in hours (cloud-top super-rotation ~96 h / 4 d for Venus,
+# whose hidden solid crust rotates retrograde in 5832.5 h / 243 d; averaged for gas giants).
+# Cube-root compression separates all tiers (Mercury 1 < Sun 2 < Venus clouds 3 <
+# Earth/Mars 4 < Uranus/Neptune 5 < Saturn/Jupiter 6) at a calm desktop pace.
 # Venus already advects its clouds in the retrograde direction.
-SIDEREAL_HOURS = (1407.6, 5832.5, 23.9345, 24.6229, 9.925, 10.656, 17.24, 16.11)
-SPIN_TURNS = tuple(max(1, round(6 * sqrt(9.925 / hours))) for hours in SIDEREAL_HOURS)
+SIDEREAL_HOURS = (1407.6, 96.0, 23.9345, 24.6229, 9.925, 10.656, 17.24, 16.11)
+SPIN_TURNS = tuple(max(1, round(6 * (9.925 / hours) ** (1 / 3))) for hours in SIDEREAL_HOURS)
 
 
 def surface_frame(planet, frame: float) -> float:
