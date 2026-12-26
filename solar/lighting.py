@@ -133,7 +133,7 @@ class Sun:
         shadow += path(contour, ink, opacity)
     return (group(f"rotate({self.angle:.5f})", shadow) if shadow else ""), 0.
 
-  def ring_umbra_d(self, ratio: float, scale: float, *, max_r: float = 440) -> str:
+  def ring_umbra_d(self, ratio: float, scale: float, *, max_r: float = 440, oblate: float = 1.0) -> str:
     """Return the SVG path data for the antisolar planet shadow ellipse on the ring plane."""
     if scale <= 0:
       return ""
@@ -141,16 +141,22 @@ class Sun:
     a, b, sx = self.project(1, 0, 0)
     c, d, sy = self.project(0, ratio, rise)
     determinant = a*d - b*c
+    if oblate != 1.0:
+      det_eff = determinant / sqrt(
+          max(1e-12, oblate*oblate*max(0.0, 1.0 - determinant*determinant) + determinant*determinant)
+      )
+    else:
+      det_eff = determinant
     bearing = atan2(-sy, -sx)
     points = []
     for i in range(181):
       t = pi*(i/180 - .5)
-      r = min(max_r, RADIUS/(scale*max(1e-6, hypot(sin(t), determinant*cos(t)))))
+      r = min(max_r, RADIUS/(scale*max(1e-6, hypot(sin(t), det_eff*cos(t)))))
       points.append((r*cos(t+bearing), ratio*r*sin(t+bearing)))
     return pts_d(points)
 
   def ring_shadows(self, ratio: float, scale: float, ink: str, *, bands=None, max_r: float = 440,
-                   steps: int = 240) -> tuple[str, str]:
+                   steps: int = 240, oblate: float = 1.0) -> tuple[str, str]:
     """Project the near half of each annulus onto the globe and its umbra back onto the rings."""
     if scale <= 0:
       return "", ""
@@ -198,7 +204,7 @@ class Sun:
             contours.append(self.footprint(-bound, bound, interval, steps, min_cos))
           if any(contours):
             globe += path("".join(contours), ink, layer_op)
-    umbra_d = self.ring_umbra_d(ratio, scale, max_r=max_r)
+    umbra_d = self.ring_umbra_d(ratio, scale, max_r=max_r, oblate=oblate)
     return (group(f"rotate({self.angle:.5f})", globe) if globe else ""), (path(umbra_d, ink, .81) if umbra_d else "")
 
 

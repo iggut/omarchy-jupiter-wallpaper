@@ -31,6 +31,9 @@ def default_intro_params(k: int, n_companions: int, order: list[int], n_stars: i
   for j, idx in enumerate(order):
     sprites[idx] = max(0.0, back_out((k - (52.0 + step * j)) / 14.0, 2.4))
   stars = [max(0.0, back_out((k - (96.0 + 4.0 * i)) / 12.0, 3.0)) for i in range(n_stars)]
+  curtains = back_out(k / 32.0, 1.15)
+  astro = max(0.0, spring((k - 10.0) / 34.0))
+  compass = clamp((k - 62.0) / 28.0)
   return {
       "disc": disc,
       "dy": dy,
@@ -38,6 +41,9 @@ def default_intro_params(k: int, n_companions: int, order: list[int], n_stars: i
       "spin": spin,
       "sprites": sprites,
       "stars": stars,
+      "curtains": curtains,
+      "astro": astro,
+      "compass": compass,
   }
 
 

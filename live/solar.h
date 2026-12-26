@@ -45,11 +45,15 @@ static bool solar_stream_path(const char *loops_dir, int view, char *out, size_t
     }
     char portrait[PATH_MAX];
     int n_port = snprintf(portrait, sizeof portrait, "%s/.solar-portraits/%s.mp4", loops_dir, stems[view - 1]);
-    struct stat st_p, st_f;
+    char backdrop[PATH_MAX];
+    int n_bg = snprintf(backdrop, sizeof backdrop, "%s/.solar-portraits/%s-bg.png", loops_dir, stems[view - 1]);
+    struct stat st_p, st_b, st_f;
     bool has_p = n_port > 0 && n_port < (int)sizeof portrait &&
                  stat(portrait, &st_p) == 0 && S_ISREG(st_p.st_mode);
+    bool has_b = n_bg > 0 && n_bg < (int)sizeof backdrop &&
+                 stat(backdrop, &st_b) == 0 && S_ISREG(st_b.st_mode);
     bool has_f = stat(full, &st_f) == 0 && S_ISREG(st_f.st_mode);
-    if (has_p && (!has_f || st_p.st_mtime >= st_f.st_mtime)) {
+    if (has_p && has_b && (!has_f || (st_p.st_mtime >= st_f.st_mtime && st_b.st_mtime >= st_f.st_mtime))) {
         if (is_portrait_crop) *is_portrait_crop = true;
         return snprintf(out, out_sz, "%s", portrait) < (int)out_sz;
     }

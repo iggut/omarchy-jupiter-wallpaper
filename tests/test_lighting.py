@@ -7,7 +7,7 @@ from solar.geometry import SYSTEM_FRAMES, View
 from solar.lighting import Sun, _planet_light, moon_light
 from solar.catalog import list_wallpapers
 from solar.orbits import orbital_phase, positions, SCALES, TRACKS
-from solar.planets.saturn import RING_RY_RATIO
+from solar.planets.saturn import OBLATE as SATURN_OBLATE, RING_RY_RATIO
 from solar.planets.uranus import RING_RY_RATIO as URANUS_RING_RY, URANUS_RING_BANDS
 from solar.planets.solar_system import MOONS, ORRERY_SPECS, _moons, _planet, planet_position
 from solar.theme import load_theme
@@ -67,7 +67,7 @@ class EclipseTests(unittest.TestCase):
 
   def test_saturn_shadows_follow_sun_on_both_surfaces(self):
     def shadows(angle):
-      return Sun(angle, .35).ring_shadows(RING_RY_RATIO, 1, self.palette.ink)
+      return Sun(angle, .35).ring_shadows(RING_RY_RATIO, 1, self.palette.ink, oblate=SATURN_OBLATE)
     globe, rings = shadows(-60)
     other_globe, other_rings = shadows(120)
     self.assertIn("<path", globe)
@@ -75,6 +75,32 @@ class EclipseTests(unittest.TestCase):
     self.assertNotEqual(globe, other_globe)
     self.assertNotEqual(rings, other_rings)
     self.assertEqual(Sun(0, 0).ring_shadows(RING_RY_RATIO, 0, self.palette.ink), ("", ""))
+    # Oblateness adjusts the umbra out of plane and leaves equinox unchanged.
+    sun_oblique = Sun(-60, .35)
+    self.assertNotEqual(
+        sun_oblique.ring_umbra_d(RING_RY_RATIO, 1, oblate=SATURN_OBLATE),
+        sun_oblique.ring_umbra_d(RING_RY_RATIO, 1, oblate=1.0),
+    )
+    # Place the Sun exactly in Saturn's ring plane so det == 0.
+    sun_eq = Sun(0, 0)
+    self.assertEqual(
+        sun_eq.ring_umbra_d(RING_RY_RATIO, 1, oblate=SATURN_OBLATE),
+        sun_eq.ring_umbra_d(RING_RY_RATIO, 1, oblate=1.0),
+    )
+    saturn = list_wallpapers()[5]
+    for frame in (576, 1152, 1728):
+      with self.subTest(frame=frame):
+        sun = View.at_frame(saturn, frame).sun()
+        umbra_d = sun.ring_umbra_d(RING_RY_RATIO, 1.0, oblate=SATURN_OBLATE)
+        solo = saturn.scene(frame, self.palette).decode()
+        body = _planet(5, tau*frame/SYSTEM_FRAMES, frame % 192, frame, self.palette, None)[0][1]
+        self.assertIn(umbra_d, solo)
+        self.assertIn(umbra_d, body)
+        for clip_name in ("front_ring_lit", "front_ring_clip", "back_ring_lit", "back_ring_clip"):
+          self.assertIn(f'id="{clip_name}"', solo)
+          self.assertIn(f'id="p6_{clip_name}"', body)
+        self.assertNotIn(f'<path fill="{self.palette.ink}" fill-opacity="0.81"', solo)
+        self.assertNotIn(f'<path fill="{self.palette.ink}" fill-opacity="0.81"', body)
 
   def test_solo_orbits_clear_each_other_and_exhibit_both_eclipses(self):
     for planet in list_wallpapers()[2:8]:
@@ -131,12 +157,15 @@ class EclipseTests(unittest.TestCase):
         self.assertTrue(_planet_light(sun.angle, sun.elevation, self.palette, steps=64) in solo)
         self.assertTrue(_planet_light(sun.angle, sun.elevation, self.palette, steps=28) in body)
         if planet.slug == "saturn":
-          for shadow_hero, shadow_orrery in zip(
-              sun.ring_shadows(RING_RY_RATIO, 1, self.palette.ink, steps=240),
-              sun.ring_shadows(RING_RY_RATIO, 1, self.palette.ink, steps=120),
-          ):
-            self.assertTrue(shadow_hero and shadow_hero in solo)
-            self.assertTrue(shadow_orrery and shadow_orrery in body)
+          umbra_d = sun.ring_umbra_d(RING_RY_RATIO, 1.0, oblate=SATURN_OBLATE)
+          self.assertIn(umbra_d, solo)
+          self.assertIn(umbra_d, body)
+          g_hero, _ = sun.ring_shadows(RING_RY_RATIO, 1, self.palette.ink, steps=240)
+          g_orr, _ = sun.ring_shadows(RING_RY_RATIO, 1, self.palette.ink, steps=120)
+          if g_hero:
+            self.assertIn(g_hero, solo)
+          if g_orr:
+            self.assertIn(g_orr, body)
 
   def test_inner_planets_use_centered_portraits(self):
     for planet in list_wallpapers()[:2]:

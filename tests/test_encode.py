@@ -142,28 +142,55 @@ class EncodeTests(unittest.TestCase):
         raw = sp.check_output(
             [
                 "ffprobe", "-v", "error", "-select_streams", "v:0",
-                "-show_entries", "stream=width,height,color_range,color_space,color_transfer,color_primaries",
+                "-show_entries", "stream=width,height,nb_frames,color_range,color_space,color_transfer,color_primaries",
                 "-of", "json", str(path_p),
             ],
             text=True,
         )
         stream = json.loads(raw)["streams"][0]
         self.assertEqual((stream["width"], stream["height"]), (exp_w, exp_h))
+        self.assertEqual(int(stream["nb_frames"]), 2)
         self.assertEqual(stream["color_range"], "tv")
         self.assertEqual(stream["color_space"], "smpte170m")
 
-      # Check void pixel match across the x=1280 crop-pad seam at y=1080.
+      bg_png = portrait_mp4.with_name("1-mercury-bg.png")
+      self.assertTrue(bg_png.is_file())
+      bg_info = json.loads(
+          sp.check_output(
+              [
+                  "ffprobe", "-v", "error", "-select_streams", "v:0",
+                  "-show_entries", "stream=width,height",
+                  "-of", "json", str(bg_png),
+              ],
+              text=True,
+          )
+      )["streams"][0]
+      self.assertEqual((bg_info["width"], bg_info["height"]), (3840, 2160))
+
+      # Check void pixel match across the x=1120 overlay seam at y=1080.
       row = sp.check_output(
           [
               "ffmpeg", "-v", "error", "-i", str(out_mp4),
-              "-frames:v", "1", "-vf", "crop=40:2:1260:1080",
+              "-frames:v", "1", "-vf", "crop=40:2:1100:1080",
               "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
           ]
       )
       outer = row[:3]
       inner = row[39 * 3:40 * 3]
       diff = max(abs(a - b) for a, b in zip(outer, inner))
-      self.assertLessEqual(diff, 1, f"Visible seam at x=1280 pad edge: outer={tuple(outer)} inner={tuple(inner)}")
+      self.assertLessEqual(diff, 1, f"Visible seam at x=1120 overlay edge: outer={tuple(outer)} inner={tuple(inner)}")
+
+      # Verify top-left paper-cut wave region differs from flat palette.void.
+      corner = sp.check_output(
+          [
+              "ffmpeg", "-v", "error", "-i", str(out_mp4),
+              "-frames:v", "1", "-vf", "crop=4:4:80:40",
+              "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+          ]
+      )
+      from solar.theme import hex_to_rgb
+      void_rgb = hex_to_rgb(pal.void)
+      self.assertGreater(max(abs(a - b) for a, b in zip(corner[:3], void_rgb)), 4)
 
   def test_install_copies_portrait_when_present(self) -> None:
     pal = load_theme("catppuccin")
@@ -175,9 +202,11 @@ class EncodeTests(unittest.TestCase):
       (src / "1-mercury.webp").write_bytes(b"RIFFfake")
       (src / "loops" / "1-mercury.mp4").write_bytes(b"loopdata")
       (src / "loops" / ".solar-portraits" / "1-mercury.mp4").write_bytes(b"portraitdata")
+      (src / "loops" / ".solar-portraits" / "1-mercury-bg.png").write_bytes(b"bgpngdata")
       with mock.patch("solar.install.shutil.which", return_value=None):
         install_wallpapers([wp], pal, src, dest_root=dst, write_hash=False, refresh_cache=False)
       self.assertEqual((dst / "loops" / ".solar-portraits" / "1-mercury.mp4").read_bytes(), b"portraitdata")
+      self.assertEqual((dst / "loops" / ".solar-portraits" / "1-mercury-bg.png").read_bytes(), b"bgpngdata")
 
   def test_iframe_baseline_offset_calibration(self) -> None:
     from solar.verify import iframe_baseline_offset

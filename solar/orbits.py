@@ -3,6 +3,7 @@
 from math import cos, sin, sqrt, tau
 from typing import NamedTuple
 
+from .backdrop import render_inner_astrolabe, render_outer_backdrop
 from .base import FAST_FRAMES, RADIUS
 from .lighting import _planet_light, moon_light
 from .geometry import SYSTEM_FRAMES, View, surface_frame
@@ -203,12 +204,18 @@ def limb_outline(palette, ry=RADIUS):
 
 
 def orbit_frame(planet, poses, fast, slow, palette, anim, *, backdrop="", tail=None):
-  disc = None if anim is None else anim["disc"]
-  if disc is not None and disc <= 0:
-    return render_medallion_frame(palette, "", "", "", disc_scale=disc)
-  scale = SCALES[planet.slug]
   view = View.at_frame(planet, slow)
   sun = view.sun()
+  screen_sun_deg = sun.angle + planet.axial_tilt_deg
+  bg_ids = SvgIds("bg_")
+  outer_bg = render_outer_backdrop(planet, palette, anim=anim, ids=bg_ids)
+  inner_bg = render_inner_astrolabe(planet, palette, screen_sun_deg, fast, anim=anim, ids=bg_ids)
+  disc = None if anim is None else anim["disc"]
+  if disc is not None and disc <= 0:
+    return render_medallion_frame(
+        palette, "", "", "", disc_scale=disc, outer_bg_svg=outer_bg, inner_bg_svg=inner_bg,
+    )
+  scale = SCALES[planet.slug]
   shadows = ""
   layers = []
   w = tau * fast / FAST_FRAMES
@@ -243,5 +250,13 @@ def orbit_frame(planet, poses, fast, slow, palette, anim, *, backdrop="", tail=N
   dy = 0 if anim is None else anim["dy"]
   placement = f"translate(960 {540+dy:.3f}) rotate({planet.axial_tilt_deg:g}) scale({scale})"
   stars = planet.render_stars(fast, palette, anim=anim)
-  return render_medallion_frame(palette, "", "", "", disc_scale=disc,
-                                medallion_content_svg=stars + group(placement, content))
+  return render_medallion_frame(
+      palette,
+      "",
+      "",
+      "",
+      disc_scale=disc,
+      medallion_content_svg=stars + group(placement, content),
+      outer_bg_svg=outer_bg,
+      inner_bg_svg=inner_bg,
+  )

@@ -149,6 +149,8 @@ def render_medallion_frame(
     planet_transform: str | None = None,
     disc_scale: float | None = None,
     medallion_content_svg: str | None = None,
+    outer_bg_svg: str = "",
+    inner_bg_svg: str = "",
     ids: SvgIds | None = None,
 ) -> bytes:
   """Wrap a planet body or full medallion scene in the canonical 4K Omarchy frame."""
@@ -158,6 +160,8 @@ def render_medallion_frame(
   s += render_shared_defs(palette, ids)
   s += extra_defs
   s += f'<rect width="{CANVAS_W}" height="{CANVAS_H}" fill="{palette.void}"/>'
+  s += outer_bg_svg
+  s += inner_bg_svg
 
   if disc_scale is not None:
     if disc_scale <= 0:

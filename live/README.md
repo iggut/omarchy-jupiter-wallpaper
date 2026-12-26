@@ -3,12 +3,14 @@
 This optional user service extension targets OWE 0.2.20 on Omarchy. Instead of
 packing all nine views into a giant `6400×3840` atlas video, it uses a
 **zero-atlas, 2-slot VSync-rate camera** that plays `9-solar-system.mp4` on the
-overview and compact `1600×1600` HEVC streams in `loops/.solar-portraits/` for
-solo planet portraits (falling back to the full 4K loops when absent). On a
-switch, the camera pre-warms the destination stream asynchronously at the shared
-96-second solar clock, swaps cleanly with a continuous planet-to-planet swoop,
-early in-globe detail sharpening, and 5-tap Catmull-Rom + 1-bit IGN dithering,
-then frees the outgoing decoder and unused FBOs immediately on landing.
+overview and compact `1600×1600` HEVC streams + static 4K outer backdrops
+(`-bg.png`) in `loops/.solar-portraits/` for solo planet portraits (falling back
+to the full 4K loops when absent). On a switch, the camera pre-warms the
+destination stream asynchronously at the shared 96-second solar clock, swaps
+cleanly with a continuous planet-to-planet swoop, multi-plane observatory
+parallax on the paper-cut nebula curtains and outer astrolabe, early in-globe
+detail sharpening, and 5-tap Catmull-Rom + 1-bit IGN dithering, then frees the
+outgoing decoder and unused FBOs immediately on landing.
 
 Measured on AMD Radeon RX 7900 XTX (`Catppuccin`):
 - Steady-state **5-jupiter**: **233.3 MiB** total GPU (`211.3 MiB` VRAM + `22.0 MiB` GTT, **−84%** vs `1,422 MiB` atlas), **3.80%** CPU (**−58%** vs `9.1%`).

@@ -14,7 +14,7 @@ from math import atan2, ceil, copysign, cos, exp, hypot, pi, radians, sin, sqrt,
 from pathlib import Path
 
 from ..base import FAST_FRAMES, LOOP_FRAMES, RADIUS, PlanetWallpaper
-from ..lighting import RING_BANDS, Sun
+from ..lighting import Sun
 from ..geometry import SYSTEM_FRAMES
 from ..orbits import limb_outline, orbit_frame
 from ..intro import back_out, default_intro_params
@@ -500,7 +500,7 @@ def _saturn_rings(
     pal: ThemePalette,
     ids: SvgIds,
     detail: str,
-    shadow: str,
+    shadow_d: str = "",
     ring_scale: float = 1.0,
 ) -> str:
   if ring_scale <= 0:
@@ -510,28 +510,35 @@ def _saturn_rings(
   steps = 92 if hero else 42
   shimmer = 0.032 * sin(w_slow)
 
-  parts: list[str] = []
-  parts.append(strokes(_ring_arc(392, start, end, steps), pal.ink, 3, .68))
-  # C ring (Crepe ring — delicate translucent gauze with Colombo inner gap)
-  parts.append(_ring_band(244, 258, front, pal.cut_shadow, 0.22 + shimmer, steps))
-  parts.append(_ring_band(259.5, 274, front, pal.chalk_dark, 0.30 + shimmer, steps))
-  # B ring (brightest, densest multi-ringlet showcase)
-  parts.append(_ring_band(275, 291, front, pal.peach, 0.62 + shimmer, steps))
-  parts.append(_ring_band(291, 308, front, pal.gold, 0.86 + shimmer, steps))
-  parts.append(_ring_band(308, 321, front, pal.storm_rim, 0.80 - shimmer, steps))
-  parts.append(_ring_band(321, 331, front, pal.peach, 0.68 - shimmer, steps))
-  # Cassini Division gap: 331 .. 345 (open negative space + delicate Huygens ringlet!)
-  if hero:
-    parts.append(strokes(_ring_arc(336.5, start, end, 68), pal.gold, 0.85, 0.32))
-  # A ring (luminous outer band split by Encke & Keeler gaps)
-  parts.append(_ring_band(345, 366, front, pal.chalk, 0.62 - shimmer, steps))
-  parts.append(_ring_band(366, 372, front, pal.blush, 0.56, steps))
-  # Encke Gap: 372 .. 375.5
-  parts.append(_ring_band(375.5, 381.5, front, pal.blush_bright, 0.54, steps))
-  # Subtle Keeler gap: 381.5 .. 383.5
-  parts.append(_ring_band(383.5, 385.5, front, pal.cut_highlight, 0.42, steps))
+  band_specs = (
+      # C ring (Crepe ring — delicate translucent gauze with Colombo inner gap)
+      (244, 258, pal.cut_shadow, 0.22 + shimmer),
+      (259.5, 274, pal.chalk_dark, 0.30 + shimmer),
+      # B ring (brightest, densest multi-ringlet showcase)
+      (275, 291, pal.peach, 0.62 + shimmer),
+      (291, 308, pal.gold, 0.86 + shimmer),
+      (308, 321, pal.storm_rim, 0.80 - shimmer),
+      (321, 331, pal.peach, 0.68 - shimmer),
+      # Cassini Division gap: 331 .. 345 (open negative space + delicate Huygens ringlet!)
+      # A ring (luminous outer band split by Encke & Keeler gaps)
+      (345, 366, pal.chalk, 0.62 - shimmer),
+      (366, 372, pal.blush, 0.56),
+      # Encke Gap: 372 .. 375.5
+      (375.5, 381.5, pal.blush_bright, 0.54),
+      # Subtle Keeler gap: 381.5 .. 383.5
+      (383.5, 385.5, pal.cut_highlight, 0.42),
+  )
+
+  outer_border = strokes(_ring_arc(392, start, end, steps), pal.ink, 3, .68)
+  lit_parts = [_ring_band(ri, ro, front, col, op, steps) for ri, ro, col, op in band_specs]
+  dark_huygens = ""
+  dark_f_ring = ""
 
   if hero:
+    huygens_arc = _ring_arc(336.5, start, end, 68)
+    lit_parts.append(strokes(huygens_arc, pal.gold, 0.85, 0.32))
+    dark_huygens = strokes(huygens_arc, mix(pal.ink, pal.gold, 0.14), 0.85, 0.32)
+
     # Fine concentric ringlet micro-structure across C, B & A rings
     ringlets = (
         (258.5, pal.gold, 0.6, 0.24),
@@ -548,7 +555,7 @@ def _saturn_rings(
         (372, pal.blush_bright, 0.9, 0.44),
     )
     for rx, col, sw, op in ringlets:
-      parts.append(strokes(_ring_arc(rx, start, end, 72), col, sw, op))
+      lit_parts.append(strokes(_ring_arc(rx, start, end, 72), col, sw, op))
 
     # Faint azimuthal B-ring spokes revolving cleanly on the 16s slow clock
     for k in range(3):
@@ -565,7 +572,7 @@ def _saturn_rings(
           (328 * cos(a1 + 0.025), 328 * RING_RY_RATIO * sin(a1 + 0.025)),
           (278 * cos(a1), 278 * RING_RY_RATIO * sin(a1)),
       ]
-      parts.append(path(pts_d(spoke), pal.cut_highlight, 0.17 * fade))
+      lit_parts.append(path(pts_d(spoke), pal.cut_highlight, 0.17 * fade))
 
     # Keplerian azimuthal wave-crest shimmer arcs gliding continuously around B & A rings
     def _kepler_arcs(n_arcs: int, rx0: float, rx1: float, span: float, rate: float, col: str, op_max: float) -> None:
@@ -596,7 +603,7 @@ def _saturn_rings(
             hw = 0.5 * (rx1 - rx0) * env
             outer_a.append(((mid + hw) * cos(t), (mid + hw) * RING_RY_RATIO * sin(t)))
             inner_a.append(((mid - hw) * cos(t), (mid - hw) * RING_RY_RATIO * sin(t)))
-          parts.append(path(pts_d(outer_a + inner_a[::-1]), col, op_max))
+          lit_parts.append(path(pts_d(outer_a + inner_a[::-1]), col, op_max))
 
     # Calm symmetric Keplerian shimmer: B-ring 2-slot advance / 16 s, A-ring 1-slot advance / 16 s
     _kepler_arcs(4, 282.0, 324.0, 0.72, w_slow / 2.0, pal.ejecta_core, 0.24)
@@ -608,7 +615,9 @@ def _saturn_rings(
       t = start + (end - start) * j / steps
       fr = 390.0 + 1.6 * sin(9 * t - w_slow) + 0.8 * cos(15 * t + 2 * w_slow)
       f_pts.append((fr * cos(t), fr * RING_RY_RATIO * sin(t)))
-    parts.append(strokes("M" + " ".join(f"{x:.2f},{y:.2f}" for x, y in f_pts), pal.rim_light, 1.35, 0.58))
+    f_d = "M" + " ".join(f"{x:.2f},{y:.2f}" for x, y in f_pts)
+    lit_parts.append(strokes(f_d, pal.rim_light, 1.35, 0.58))
+    dark_f_ring = strokes(f_d, mix(pal.ink, pal.rim_light, 0.14), 1.35, 0.58)
 
     # 8 diamond ice-crystal glints gliding calmly along the sunlit front ring (16 s cycle)
     if front:
@@ -622,7 +631,7 @@ def _saturn_rings(
         gx, gy = r * cos(ang), r * RING_RY_RATIO * sin(ang)
         pulse = _q(sin(pi * tp) ** 1.2)
         if pulse > 0.03:
-          parts.append(
+          lit_parts.append(
               group(
                   f"translate({gx:.2f} {gy:.2f}) scale({gr * pulse:.3f})",
                   f'<path fill="{pal.catchlight}" fill-opacity="{0.92 * pulse:.3f}" '
@@ -630,15 +639,29 @@ def _saturn_rings(
               )
           )
 
-  ring_svg = "".join(parts)
-
-  clip_id = ids.i("front_ring_clip" if front else "back_ring_clip")
-  bands = "".join(_ring_band(lo, hi, front, pal.ink, 1, steps) for lo, hi, _ in RING_BANDS)
-  ring_svg += f'<clipPath id="{clip_id}">{bands}</clipPath><g clip-path="url(#{clip_id})">{shadow}</g>'
+  lit_svg = "".join(lit_parts)
+  if shadow_d:
+    dark_parts = [_ring_band(ri, ro, front, mix(pal.ink, col, 0.14), op, steps) for ri, ro, col, op in band_specs]
+    if hero:
+      dark_parts.append(dark_huygens)
+      dark_parts.append(dark_f_ring)
+    dark_svg = "".join(dark_parts)
+    lit_clip = ids.i("front_ring_lit" if front else "back_ring_lit")
+    sh_clip = ids.i("front_ring_clip" if front else "back_ring_clip")
+    svg = (
+        outer_border
+        + f'<clipPath id="{lit_clip}" clip-rule="evenodd">'
+          f'<path clip-rule="evenodd" d="M-500 -500 H500 V500 H-500 Z {shadow_d}"/></clipPath>'
+        + f'<clipPath id="{sh_clip}"><path d="{shadow_d}"/></clipPath>'
+        + f'<g clip-path="url(#{lit_clip})">{lit_svg}</g>'
+        + f'<g clip-path="url(#{sh_clip})">{dark_svg}</g>'
+    )
+  else:
+    svg = outer_border + lit_svg
 
   if ring_scale != 1.0:
-    return group(f"scale({ring_scale:.4f})", ring_svg)
-  return ring_svg
+    return group(f"scale({ring_scale:.4f})", svg)
+  return svg
 
 
 # --- Hand-drawn Saturnian Moon Terrain Maps (Jupiter dark-ink jewel craft) ---
@@ -995,9 +1018,10 @@ class SaturnWallpaper(PlanetWallpaper):
     defs = render_cut_grad(palette, ids)
     c_url = ids.url("cut")
 
-    globe_shadow, ring_shadow = sun.ring_shadows(RING_RY_RATIO, ring_scale, palette.ink, steps=240 if hero else 120)
-    back_ring = _saturn_rings(False, w_slow, w_fast, palette, ids, d_key, ring_shadow, ring_scale=ring_scale)
-    front_ring = _saturn_rings(True, w_slow, w_fast, palette, ids, d_key, ring_shadow, ring_scale=ring_scale)
+    globe_shadow, _ = sun.ring_shadows(RING_RY_RATIO, ring_scale, palette.ink, steps=240 if hero else 120)
+    umbra_d = sun.ring_umbra_d(RING_RY_RATIO, ring_scale, oblate=OBLATE)
+    back_ring = _saturn_rings(False, w_slow, w_fast, palette, ids, d_key, umbra_d, ring_scale=ring_scale)
+    front_ring = _saturn_rings(True, w_slow, w_fast, palette, ids, d_key, umbra_d, ring_scale=ring_scale)
 
     # Silky golden-amber champagne underpainting so Saturn reads luminous & softer than Jupiter
     sa = radians(sun.angle)

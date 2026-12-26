@@ -2,6 +2,12 @@
 // Included by OWE's src/render/mpv.c after struct owe_mpv and helper functions.
 #define SOLAR_RENDER
 #include "solar.h"
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+#include <libavutil/imgutils.h>
+#include <libswscale/swscale.h>
+#include <pthread.h>
+#include <stdint.h>
 #include <time.h>
 
 static int property_size(const mpv_event_property *property);
@@ -42,14 +48,16 @@ struct cam_aux {
 };
 
 struct cam_locs {
-    GLint overview_tex, portrait_tex;
-    GLint overview_size, portrait_size, output_size;
+    GLint overview_tex, portrait_tex, backdrop_tex;
+    GLint overview_size, portrait_size, backdrop_size, output_size;
     GLint anchor, center, zoom, progress, portrait_scale;
-    GLint globe_shape, portrait_ready, portrait_crop, flip;
+    GLint globe_shape, portrait_ready, portrait_crop, has_backdrop, flip;
 };
 
 static struct {
     GLuint program, vao;
+    GLuint backdrop_tex;
+    int backdrop_w, backdrop_h, backdrop_view;
     struct cam_locs loc;
     struct cam_fbo overview_fbo, portrait_fbo;
     enum cam_state state;
@@ -127,7 +135,220 @@ static bool camera_fbo_ensure(struct cam_fbo *fb, int w, int h) {
     return true;
 }
 
+struct cam_bg_job {
+    char path[PATH_MAX];
+    int view;
+    uint64_t gen;
+};
+
+// Kept outside `camera` so memset(&camera, 0, ...) never clobbers the mutex.
+static struct {
+    pthread_mutex_t mu;
+    uint64_t gen;
+    int requested_view;
+    int ready_view;
+    uint8_t *rgba;
+    int w, h;
+} bg_loader = { .mu = PTHREAD_MUTEX_INITIALIZER };
+
+static void camera_backdrop_free(void) {
+    if (camera.backdrop_tex) {
+        glDeleteTextures(1, &camera.backdrop_tex);
+        camera.backdrop_tex = 0;
+    }
+    camera.backdrop_w = 0;
+    camera.backdrop_h = 0;
+    camera.backdrop_view = 0;
+}
+
+static void camera_backdrop_cancel(void) {
+    pthread_mutex_lock(&bg_loader.mu);
+    ++bg_loader.gen;
+    bg_loader.requested_view = 0;
+    bg_loader.ready_view = 0;
+    free(bg_loader.rgba);
+    bg_loader.rgba = NULL;
+    bg_loader.w = 0;
+    bg_loader.h = 0;
+    pthread_mutex_unlock(&bg_loader.mu);
+}
+
+static void *camera_backdrop_worker(void *arg) {
+    struct cam_bg_job *job = arg;
+    AVFormatContext *fmt = NULL;
+    AVCodecContext *dec = NULL;
+    struct SwsContext *sws = NULL;
+    AVPacket *pkt = NULL;
+    AVFrame *frame = NULL;
+    uint8_t *rgba = NULL;
+    int w = 0, h = 0;
+    bool ok = false;
+
+    if (avformat_open_input(&fmt, job->path, NULL, NULL) < 0) goto done;
+    if (avformat_find_stream_info(fmt, NULL) < 0) goto done;
+    int stream_idx = av_find_best_stream(fmt, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
+    if (stream_idx < 0) goto done;
+    AVStream *st = fmt->streams[stream_idx];
+    const AVCodec *codec = avcodec_find_decoder(st->codecpar->codec_id);
+    if (!codec) goto done;
+    dec = avcodec_alloc_context3(codec);
+    if (!dec) goto done;
+    if (avcodec_parameters_to_context(dec, st->codecpar) < 0) goto done;
+    if (avcodec_open2(dec, codec, NULL) < 0) goto done;
+
+    pkt = av_packet_alloc();
+    frame = av_frame_alloc();
+    if (!pkt || !frame) goto done;
+
+    bool got_frame = false;
+    while (av_read_frame(fmt, pkt) >= 0) {
+        if (pkt->stream_index == stream_idx) {
+            if (avcodec_send_packet(dec, pkt) == 0 && avcodec_receive_frame(dec, frame) == 0) {
+                got_frame = true;
+                av_packet_unref(pkt);
+                break;
+            }
+        }
+        av_packet_unref(pkt);
+    }
+    if (!got_frame) {
+        avcodec_send_packet(dec, NULL);
+        if (avcodec_receive_frame(dec, frame) == 0) got_frame = true;
+    }
+    if (!got_frame || frame->width <= 0 || frame->height <= 0) goto done;
+
+    w = frame->width;
+    h = frame->height;
+    int stride = w * 4;
+    rgba = malloc((size_t)stride * (size_t)h);
+    if (!rgba) goto done;
+    sws = sws_getContext(w, h, (enum AVPixelFormat)frame->format, w, h, AV_PIX_FMT_RGBA, SWS_BILINEAR, NULL, NULL, NULL);
+    if (!sws) goto done;
+    uint8_t *dst_data[4] = { rgba, NULL, NULL, NULL };
+    int dst_linesize[4] = { stride, 0, 0, 0 };
+    sws_scale(sws, (const uint8_t *const *)frame->data, frame->linesize, 0, h, dst_data, dst_linesize);
+    ok = true;
+
+done:
+    if (sws) sws_freeContext(sws);
+    if (frame) av_frame_free(&frame);
+    if (pkt) av_packet_free(&pkt);
+    if (dec) avcodec_free_context(&dec);
+    if (fmt) avformat_close_input(&fmt);
+
+    pthread_mutex_lock(&bg_loader.mu);
+    if (ok && bg_loader.gen == job->gen) {
+        free(bg_loader.rgba);
+        bg_loader.rgba = rgba;
+        bg_loader.w = w;
+        bg_loader.h = h;
+        bg_loader.ready_view = job->view;
+        rgba = NULL;
+    } else if (!ok && bg_loader.gen == job->gen) {
+        bg_loader.requested_view = 0;
+        OWE_WARN("Solar backdrop failed to load for view=%d (%s)", job->view, job->path);
+    }
+    pthread_mutex_unlock(&bg_loader.mu);
+
+    free(rgba);
+    free(job);
+    return NULL;
+}
+
+static void camera_backdrop_request(int view) {
+    if (view < 1 || view > 8 || !camera.loops_dir[0]) return;
+    if (camera.backdrop_tex && camera.backdrop_view == view) return;
+
+    pthread_mutex_lock(&bg_loader.mu);
+    if (bg_loader.requested_view == view) {
+        pthread_mutex_unlock(&bg_loader.mu);
+        return;
+    }
+    uint64_t gen = ++bg_loader.gen;
+    bg_loader.requested_view = view;
+    bg_loader.ready_view = 0;
+    free(bg_loader.rgba);
+    bg_loader.rgba = NULL;
+    bg_loader.w = 0;
+    bg_loader.h = 0;
+    pthread_mutex_unlock(&bg_loader.mu);
+
+    struct cam_bg_job *job = calloc(1, sizeof *job);
+    if (!job) {
+        pthread_mutex_lock(&bg_loader.mu);
+        if (bg_loader.gen == gen) bg_loader.requested_view = 0;
+        pthread_mutex_unlock(&bg_loader.mu);
+        return;
+    }
+    int n = snprintf(job->path, sizeof job->path, "%s/.solar-portraits/%s-bg.png", camera.loops_dir, stems[view - 1]);
+    if (n <= 0 || n >= (int)sizeof job->path) {
+        free(job);
+        pthread_mutex_lock(&bg_loader.mu);
+        if (bg_loader.gen == gen) bg_loader.requested_view = 0;
+        pthread_mutex_unlock(&bg_loader.mu);
+        return;
+    }
+    job->view = view;
+    job->gen = gen;
+
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_t tid;
+    int rc = pthread_create(&tid, &attr, camera_backdrop_worker, job);
+    pthread_attr_destroy(&attr);
+    if (rc != 0) {
+        free(job);
+        pthread_mutex_lock(&bg_loader.mu);
+        if (bg_loader.gen == gen) bg_loader.requested_view = 0;
+        pthread_mutex_unlock(&bg_loader.mu);
+    }
+}
+
+static bool camera_backdrop_poll(int view) {
+    if (view < 1 || view > 8 || !camera.loops_dir[0]) return false;
+    if (camera.backdrop_tex && camera.backdrop_view == view) return true;
+
+    camera_backdrop_request(view);
+
+    uint8_t *rgba = NULL;
+    int w = 0, h = 0;
+    pthread_mutex_lock(&bg_loader.mu);
+    if (bg_loader.ready_view == view && bg_loader.rgba) {
+        rgba = bg_loader.rgba;
+        w = bg_loader.w;
+        h = bg_loader.h;
+        bg_loader.rgba = NULL;
+        bg_loader.ready_view = 0;
+    }
+    pthread_mutex_unlock(&bg_loader.mu);
+
+    if (!rgba) return false;
+
+    camera_backdrop_free();
+    glGenTextures(1, &camera.backdrop_tex);
+    glBindTexture(GL_TEXTURE_2D, camera.backdrop_tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    GLint prev_align = 4;
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &prev_align);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, prev_align);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    free(rgba);
+
+    camera.backdrop_w = w;
+    camera.backdrop_h = h;
+    camera.backdrop_view = view;
+    OWE_INFO("Solar backdrop loaded view=%d (%dx%d)", view, w, h);
+    return true;
+}
+
 static void camera_gl_free(void) {
+    camera_backdrop_free();
     camera_fbo_free(&camera.overview_fbo);
     camera_fbo_free(&camera.portrait_fbo);
     if (camera.vao) glDeleteVertexArrays(1, &camera.vao);
@@ -173,8 +394,10 @@ static bool camera_gl_init(void) {
     glGenVertexArrays(1, &camera.vao);
     camera.loc.overview_tex   = glGetUniformLocation(camera.program, "overviewTex");
     camera.loc.portrait_tex   = glGetUniformLocation(camera.program, "portraitTex");
+    camera.loc.backdrop_tex   = glGetUniformLocation(camera.program, "backdropTex");
     camera.loc.overview_size  = glGetUniformLocation(camera.program, "overviewSize");
     camera.loc.portrait_size  = glGetUniformLocation(camera.program, "portraitSize");
+    camera.loc.backdrop_size  = glGetUniformLocation(camera.program, "backdropSize");
     camera.loc.output_size    = glGetUniformLocation(camera.program, "outputSize");
     camera.loc.anchor         = glGetUniformLocation(camera.program, "anchor");
     camera.loc.center         = glGetUniformLocation(camera.program, "center");
@@ -184,6 +407,7 @@ static bool camera_gl_init(void) {
     camera.loc.globe_shape    = glGetUniformLocation(camera.program, "globeShape");
     camera.loc.portrait_ready = glGetUniformLocation(camera.program, "portraitReady");
     camera.loc.portrait_crop  = glGetUniformLocation(camera.program, "portraitCrop");
+    camera.loc.has_backdrop   = glGetUniformLocation(camera.program, "hasBackdrop");
     camera.loc.flip           = glGetUniformLocation(camera.program, "flip");
     return true;
 }
@@ -203,6 +427,7 @@ static void camera_aux_free(void) {
 }
 
 static void camera_free(void) {
+    camera_backdrop_cancel();
     camera_aux_free();
     camera_gl_free();
     memset(&camera, 0, sizeof camera);
@@ -319,6 +544,9 @@ static bool camera_aux_open(struct owe_mpv *m, int view) {
     camera.aux.start_time = camera_now();
     camera.aux.last_speed = 1.0;
     camera.aux.dirty = true;
+    if (is_crop && view >= 1 && view <= 8) {
+        camera_backdrop_request(view);
+    }
     OWE_INFO("Solar aux pre-warm view=%d crop=%d start=%.3f", view, is_crop, target_pts);
     return true;
 }
@@ -464,6 +692,8 @@ static void camera_trim_idle_fbos(void) {
     if (camera.current == 9) {
         camera_fbo_free(&camera.overview_fbo);
         camera_fbo_free(&camera.portrait_fbo);
+        camera_backdrop_cancel();
+        camera_backdrop_free();
     } else {
         camera_fbo_free(&camera.overview_fbo);
     }
@@ -475,6 +705,9 @@ static void camera_fly_to(struct owe_mpv *m, int view) {
     camera.last_tick = camera_now();
     camera.wait_started = camera_now();
     camera.wait_timed_out = false;
+    if (view >= 1 && view <= 8) {
+        camera_backdrop_request(view);
+    }
 
     if (camera.state == CAM_STEADY) {
         if (view == camera.current) return;
@@ -686,6 +919,10 @@ static int camera_render_composite(struct owe_mpv *m, mpv_render_param *params) 
 
     int focus_view = (portrait_view >= 1 && portrait_view <= 8) ? portrait_view :
                      (camera.current >= 1 && camera.current <= 8 ? camera.current : 1);
+    bool has_backdrop = false;
+    if (portrait_is_crop && focus_view >= 1 && focus_view <= 8) {
+        has_backdrop = camera_backdrop_poll(focus_view);
+    }
     double clk = camera_clock();
     double ax = 1920.0, ay = 1080.0, scale = 1.0;
     camera_anchor_for(focus_view, clk, &ax, &ay, &scale);
@@ -724,15 +961,21 @@ static int camera_render_composite(struct owe_mpv *m, mpv_render_param *params) 
     glBindTexture(GL_TEXTURE_2D, have_overview ? camera.overview_fbo.tex : camera.portrait_fbo.tex);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, have_portrait ? camera.portrait_fbo.tex : camera.overview_fbo.tex);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, has_backdrop ? camera.backdrop_tex : (have_portrait ? camera.portrait_fbo.tex : camera.overview_fbo.tex));
 
     glUniform1i(camera.loc.overview_tex, 0);
     glUniform1i(camera.loc.portrait_tex, 1);
+    glUniform1i(camera.loc.backdrop_tex, 2);
     glUniform2f(camera.loc.overview_size,
                 (float)(have_overview ? camera.overview_fbo.w : camera.portrait_fbo.w),
                 (float)(have_overview ? camera.overview_fbo.h : camera.portrait_fbo.h));
     glUniform2f(camera.loc.portrait_size,
                 (float)(have_portrait ? camera.portrait_fbo.w : camera.overview_fbo.w),
                 (float)(have_portrait ? camera.portrait_fbo.h : camera.overview_fbo.h));
+    glUniform2f(camera.loc.backdrop_size,
+                (float)(has_backdrop ? camera.backdrop_w : 3840),
+                (float)(has_backdrop ? camera.backdrop_h : 2160));
     glUniform2f(camera.loc.output_size, (float)dest->w, (float)dest->h);
     glUniform2f(camera.loc.anchor, (float)cam_ax, (float)cam_ay);
     glUniform2f(camera.loc.center, (float)cx, (float)cy);
@@ -745,12 +988,15 @@ static int camera_render_composite(struct owe_mpv *m, mpv_render_param *params) 
                 (float)o->tilt);
     glUniform1i(camera.loc.portrait_ready, have_portrait ? 1 : 0);
     glUniform1i(camera.loc.portrait_crop, portrait_is_crop ? 1 : 0);
+    glUniform1i(camera.loc.has_backdrop, has_backdrop ? 1 : 0);
     glUniform1i(camera.loc.flip, flip ? 1 : 0);
 
     glBindVertexArray(camera.vao);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glBindVertexArray(0);
     glUseProgram(0);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE0);

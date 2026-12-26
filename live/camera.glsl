@@ -1,7 +1,9 @@
 uniform sampler2D overviewTex;
 uniform sampler2D portraitTex;
+uniform sampler2D backdropTex;
 uniform vec2 overviewSize;
 uniform vec2 portraitSize;
+uniform vec2 backdropSize;
 uniform vec2 outputSize;
 uniform vec2 anchor;
 uniform vec2 center;
@@ -11,6 +13,7 @@ uniform float portraitScale;
 uniform vec3 globeShape;
 uniform int portraitReady;
 uniform int portraitCrop;
+uniform int hasBackdrop;
 uniform int flip;
 out vec4 color;
 
@@ -67,13 +70,32 @@ void main() {
 
     if (progress > 0.0 && portraitReady != 0) {
         vec2 q = local / max(portraitScale, 1e-4);
-        vec3 portrait = space;
-        if (abs(q.x) <= 639.0 && abs(q.y) <= 639.0) {
-            vec2 pUv = (portraitCrop != 0)
-                ? (q / 1280.0 + 0.5)
-                : ((vec2(1920.0, 1080.0) + q) / portraitSize);
-            pUv = clamp(pUv, vec2(0.5) / portraitSize, vec2(1.0) - vec2(0.5) / portraitSize);
-            portrait = (progress < 0.999) ? sampleCR(portraitTex, pUv, portraitSize) : texture(portraitTex, pUv).rgb;
+        vec3 solo = space;
+        if (portraitCrop != 0 && hasBackdrop != 0) {
+            float bgT = smoothstep(0.15, 1.0, progress);
+            float bgScale = mix(0.86, 1.0, bgT);
+            vec2 bUv = clamp((vec2(1920.0, 1080.0) + p * bgScale) / backdropSize,
+                             vec2(0.5) / backdropSize, vec2(1.0) - vec2(0.5) / backdropSize);
+            vec3 bg = (progress < 0.999) ? sampleCR(backdropTex, bUv, backdropSize) : texture(backdropTex, bUv).rgb;
+            vec3 portVoid = texture(portraitTex, vec2(0.5) / portraitSize).rgb;
+            vec3 bgVoid = texture(backdropTex, vec2(0.5, 0.5)).rgb;
+            bg = clamp(bg + (portVoid - bgVoid), 0.0, 1.0);
+            float inPort = 1.0 - smoothstep(774.0, 796.0, length(q));
+            vec3 port = bg;
+            if (inPort > 0.001) {
+                vec2 pUv = clamp(q / 1600.0 + 0.5, vec2(0.5) / portraitSize, vec2(1.0) - vec2(0.5) / portraitSize);
+                port = (progress < 0.999) ? sampleCR(portraitTex, pUv, portraitSize) : texture(portraitTex, pUv).rgb;
+            }
+            solo = mix(bg, port, inPort);
+        } else if (portraitCrop != 0) {
+            if (abs(q.x) <= 799.0 && abs(q.y) <= 799.0) {
+                vec2 pUv = clamp(q / 1600.0 + 0.5, vec2(0.5) / portraitSize, vec2(1.0) - vec2(0.5) / portraitSize);
+                solo = (progress < 0.999) ? sampleCR(portraitTex, pUv, portraitSize) : texture(portraitTex, pUv).rgb;
+            }
+        } else {
+            vec2 pUv = clamp((vec2(1920.0, 1080.0) + q) / portraitSize,
+                             vec2(0.5) / portraitSize, vec2(1.0) - vec2(0.5) / portraitSize);
+            solo = (progress < 0.999) ? sampleCR(portraitTex, pUv, portraitSize) : texture(portraitTex, pUv).rgb;
         }
         // Subtle early detail crystallization strictly inside the planet's own globe ellipse.
         // The medallion circle itself zooms and fades on the exact same progress clock.
@@ -83,7 +105,7 @@ void main() {
         vec2 gq = qr / max(globeShape.xy, vec2(1.0));
         float inGlobe = 1.0 - smoothstep(0.92, 0.99, length(gq));
         float blend = max(progress, inGlobe * smoothstep(0.18, 0.52, progress));
-        sky = mix(sky, portrait, blend);
+        sky = mix(sky, solo, blend);
     }
 
     // 1-bit Interleaved Gradient Noise dither to keep dark gradients spotless.

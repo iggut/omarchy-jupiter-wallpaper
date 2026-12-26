@@ -7,16 +7,23 @@ import subprocess as sp
 import sys
 from pathlib import Path
 
+from solar.backdrop import render_outer_backdrop_svg
 from solar.base import FPS
 from solar.catalog import list_wallpapers
 from solar.encode import detect_vaapi_hevc_device
 from solar.geometry import SYSTEM_FRAMES
+from solar.raster import rasterize_svg_png
+from solar.theme import load_theme
 
 
 def build_portraits(loops_dir: Path, device: str | None = None) -> list[Path]:
   out_dir = loops_dir / ".solar-portraits"
   out_dir.mkdir(parents=True, exist_ok=True)
   hevc_dev = detect_vaapi_hevc_device(device)
+  try:
+    palette = load_theme(loops_dir.parent.name)
+  except FileNotFoundError:
+    palette = load_theme("current")
   built: list[Path] = []
   for wp in list_wallpapers()[:8]:
     src = loops_dir / f"{wp.stem}.mp4"
@@ -37,7 +44,7 @@ def build_portraits(loops_dir: Path, device: str | None = None) -> list[Path]:
           "-vaapi_device", hevc_dev,
           "-i", str(src),
           "-vf", (
-              "crop=1280:1280:1280:440,scale=1600:1600:flags=lanczos,"
+              "crop=1600:1600:1120:280,"
               "scale=out_color_matrix=smpte170m:out_range=tv,format=nv12,"
               "setparams=color_primaries=smpte170m:color_trc=smpte170m:colorspace=smpte170m:range=tv,"
               "hwupload"
@@ -52,7 +59,7 @@ def build_portraits(loops_dir: Path, device: str | None = None) -> list[Path]:
       cmd += [
           "-i", str(src),
           "-vf", (
-              "crop=1280:1280:1280:440,scale=1600:1600:flags=lanczos,"
+              "crop=1600:1600:1120:280,"
               "scale=out_color_matrix=smpte170m:out_range=tv,format=yuv420p"
           ),
           "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "12",
@@ -65,6 +72,10 @@ def build_portraits(loops_dir: Path, device: str | None = None) -> list[Path]:
       ]
     sp.run(cmd, check=True)
     tmp.replace(dst)
+    bg_dst = out_dir / f"{wp.stem}-bg.png"
+    bg_tmp = bg_dst.with_suffix(".tmp.png")
+    bg_tmp.write_bytes(rasterize_svg_png(render_outer_backdrop_svg(wp, palette), width=3840))
+    bg_tmp.replace(bg_dst)
     built.append(dst)
   return built
 
