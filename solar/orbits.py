@@ -178,17 +178,14 @@ def positions(planet, phase):
   return points
 
 
-def render_globe(planet, fast, frame, palette, sun, shadows, *, anim=None, id_prefix=""):
+def render_globe(planet, fast, frame, palette, sun, shadows, *, detail="hero", anim=None, id_prefix=""):
   """Draw the same local artwork before either composition scales it."""
-  light = _planet_light(sun.angle, sun.elevation, palette) + shadows
-  detail = "orrery" if planet.slug in ("jupiter", "uranus", "neptune") else "full"
-  options = {}
+  light = _planet_light(sun.angle, sun.elevation, palette, steps=64 if detail == "hero" else 28) + shadows
+  options = {"sun": sun}
   if planet.slug == "mercury":
     options["solar_lighting"] = True
   if planet.slug == "jupiter":
     options["orbit_phase"] = tau * (frame % SYSTEM_FRAMES) / SYSTEM_FRAMES
-  if planet.slug == "saturn":
-    options["sun"] = sun
   # Ringed planets insert the limb between the globe and foreground rings.
   if planet.slug in ("saturn", "uranus", "neptune"):
     options["illumination"] = light
@@ -240,7 +237,7 @@ def orbit_frame(planet, poses, fast, slow, palette, anim, *, backdrop="", tail=N
     # Align the hand-drawn tail's 16-degree slope with the antisolar ray.
     transform = f"rotate({sun.angle-16:.5f}) translate(-167 0) scale(.82) translate(-876 -620)"
     backdrop = group(transform, tail(w, fast, palette, SvgIds()))
-  body = render_globe(planet, fast, slow, palette, sun, shadows, anim=anim)
+  body = render_globe(planet, fast, slow, palette, sun, shadows, detail="hero", anim=anim)
   layers.append((0, backdrop + body))
   content = "".join(node for _, node in sorted(layers, key=lambda layer: layer[0]))
   dy = 0 if anim is None else anim["dy"]

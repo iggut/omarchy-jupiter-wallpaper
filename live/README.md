@@ -1,11 +1,19 @@
 # Live Solar System camera
 
-This optional user service extension targets OWE 0.2.20 on Omarchy. It keeps
-one silent 96-second HEVC video open for all nine wallpapers in a theme.
-A frame contains the original 3840×2160 overview and eight 1280×1280
-portrait crops. The GPU samples one view or blends the two along a camera
-path anchored to the moving planet. Switching portraits first pulls back
-to the shared overview. A selection during a flight updates the destination.
+This optional user service extension targets OWE 0.2.20 on Omarchy. Instead of
+packing all nine views into a giant `6400×3840` atlas video, it uses a
+**zero-atlas, 2-slot VSync-rate camera** that plays `9-solar-system.mp4` on the
+overview and compact `1600×1600` HEVC streams in `loops/.solar-portraits/` for
+solo planet portraits (falling back to the full 4K loops when absent). On a
+switch, the camera pre-warms the destination stream asynchronously at the shared
+96-second solar clock, swaps cleanly with a continuous planet-to-planet swoop,
+early in-globe detail sharpening, and 5-tap Catmull-Rom + 1-bit IGN dithering,
+then frees the outgoing decoder and unused FBOs immediately on landing.
+
+Measured on AMD Radeon RX 7900 XTX (`Catppuccin`):
+- Steady-state **5-jupiter**: **233.3 MiB** total GPU (`211.3 MiB` VRAM + `22.0 MiB` GTT, **−84%** vs `1,422 MiB` atlas), **3.80%** CPU (**−58%** vs `9.1%`).
+- Steady-state **9-solar-system**: **524.5 MiB** total GPU (`500.5 MiB` VRAM + `24.0 MiB` GTT, **−63%**), **3.60%** CPU (**−60%**).
+- Disk per theme: **1.3 GB** (**−530 MB** vs `1.83 GB` atlas collection).
 
 ## Quick install
 
@@ -25,7 +33,7 @@ Select the Catppuccin theme and pick **9-solar-system**. Give the player about 1
 
 ## Custom themes
 
-Render and install all nine current-theme loops first. Packing them requires VA-API hardware capable of encoding and decoding 6400 × 3840 HEVC at 24 fps. A prebuilt install only needs decoding.
+Render and install all nine current-theme loops first (full builds write `loops/.solar-portraits/` automatically in a single pass). `./live/setup build` builds compact `1600×1600` portrait streams via `live/portraits.py` for pre-existing 4K loops and enables the patched player.
 
 ```bash
 ./bin/omarchy-solar build all --theme current --encoder auto
@@ -33,7 +41,7 @@ Render and install all nine current-theme loops first. Packing them requires VA-
 ./live/setup build /dev/dri/renderD128
 ```
 
-Use `omarchy-solar` for the first two commands with the Arch package. Choose another device from `/dev/dri/renderD*` if needed. Re-run the last step after changing the theme’s videos. The theme hook builds individual files only. Themes without a matching hidden `loops/.solar-atlas.mp4` use ordinary playback.
+Use `omarchy-solar` for the first two commands with the Arch package. Choose another device from `/dev/dri/renderD*` if needed. Themes containing `loops/9-solar-system.mp4` automatically enable the zero-atlas live camera; themes without it use ordinary playback.
 
 ## Troubleshooting and removal
 

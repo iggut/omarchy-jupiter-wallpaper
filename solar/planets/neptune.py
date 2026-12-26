@@ -18,10 +18,11 @@ Features (matching Jupiter's flat-cutout + dry-brush standard):
 
 from __future__ import annotations
 
-from math import atan2, ceil, copysign, cos, exp, hypot, pi, sin, sqrt, tau
+from math import atan2, ceil, copysign, cos, exp, hypot, pi, radians, sin, sqrt, tau
 from pathlib import Path
 
 from ..geometry import SYSTEM_FRAMES
+from ..lighting import Sun
 from ..orbits import limb_outline, orbit_frame
 from ..base import FAST_FRAMES, RADIUS, PlanetWallpaper
 from ..svg import SvgIds, group, oval, path, pts_d, render_cut_grad, strokes
@@ -121,12 +122,17 @@ def _major_contour(name: str) -> str:
 
 
 def _neptune_current(i: int, w_slow: float, w_fast: float, cut_url: str, pal: ThemePalette, detail: str) -> str:
-  height, half, travel, ph, amp, wash_attr = (ORRERY_BELTS if detail == "orrery" else NEPTUNE_BELTS)[i]
-  rho = sqrt(max(1.0, RADIUS**2 - height**2))
-  limb = pi * rho / 2.0
+  hero = detail in ("hero", "full")
+  height, half, travel, ph, amp, wash_attr = ORRERY_BELTS[i]
+  rho = sqrt(max(1.0, RADIUS * RADIUS - height * height))
+  inv_rho = 1.0 / rho
+  limb = pi * rho * 0.5
+  inv_tr = 1.0 / travel
+  r2 = float(RADIUS * RADIUS)
   rolls = []
   accents = []
-  span = ceil(limb / travel) + 3
+  span = ceil(limb * inv_tr) + 3
+  flip = 1.0 if i in (0, 2, 5, 7) else -1.0
   for side, offset in ((-1, 0.0), (1, 0.48)):
     for k in range(-span, span + 1):
       u0 = travel * (k + (w_slow - ph) / tau + offset)
@@ -137,100 +143,111 @@ def _neptune_current(i: int, w_slow: float, w_fast: float, cut_url: str, pal: Th
       bend = 0.5 + 0.5 * cos(0.048 * u0 - ph + side - w_slow)
       reach = (0.13 + 0.095 * bend) * travel
       depth = (4.6 + 3.8 * life + 3.2 * bend) * amp
-      strength = (0.62 + 5.45 * life**1.85) * side * (1 if i in (0, 2, 5, 7) else -1)
+      strength = (0.62 + 5.45 * life ** 1.85) * side * flip
       v0 = side * (half + depth * (-0.02 + 0.16 * cos(u0 * 0.029 - w_slow + ph)))
-      rolls.append((u0, v0, reach, depth, strength))
+      rolls.append((u0, v0, reach, depth, 1.0 / reach, 1.0 / depth, 2.4 * reach, strength))
       accents.append((u0, v0, reach, strength))
       if (i, side) in ((1, -1), (2, 1), (4, -1), (5, 1)):
-        rolls.append((u0 - reach * 0.92, v0 * 0.93, 0.48 * reach, 0.68 * depth, -0.52 * strength))
+        r_rx = 0.48 * reach
+        r_ry = 0.68 * depth
+        rolls.append((u0 - reach * 0.92, v0 * 0.93, r_rx, r_ry, 1.0 / r_rx, 1.0 / r_ry, 2.4 * r_rx, -0.52 * strength))
 
-  def project(u: float, v: float, use_rolls: bool = True) -> tuple[float, float]:
-    if use_rolls:
-      for u0, v0, rx, ry, turn in rolls:
-        if abs(u - u0) < 2.4 * rx:
-          a, b = (u - u0) / rx, (v - v0) / ry
-          theta = turn * exp(-1.85 * (a * a + b * b))
-          cs, sn = cos(theta), sin(theta)
-          u, v = u0 + rx * (a * cs - b * sn), v0 + ry * (a * sn + b * cs)
-    lon = u / rho
-    z = max(0.0, cos(lon))
-    q = tau * u / travel - w_slow + ph
+  _cos, _sin, _exp, _sqrt = cos, sin, exp, sqrt
+  _rolls = rolls
+
+  def project(u: float, v: float) -> tuple[float, float]:
+    for u0, v0, rx, ry, inv_rx, inv_ry, bound, turn in _rolls:
+      du = u - u0
+      if -bound < du < bound:
+        a = du * inv_rx
+        b = (v - v0) * inv_ry
+        theta = turn * _exp(-1.85 * (a * a + b * b))
+        cs, sn = _cos(theta), _sin(theta)
+        u = u0 + rx * (a * cs - b * sn)
+        v = v0 + ry * (a * sn + b * cs)
+    lon = u * inv_rho
+    z = _cos(lon)
+    if z < 0.0:
+      z = 0.0
+    q = tau * u * inv_tr - w_slow + ph
     swell = (
-        3.4 * sin(0.030 * u - w_slow + ph * 0.7)
-        + 1.6 * sin(0.068 * u - 2 * w_slow - ph)
-        + 1.0 * sin(2 * q + 0.06 * v)
-        + 0.45 * sin(0.16 * u - 4 * w_slow + ph)
+        3.4 * _sin(0.030 * u - w_slow + ph * 0.7)
+        + 1.6 * _sin(0.068 * u - 2.0 * w_slow - ph)
+        + 1.0 * _sin(2.0 * q + 0.06 * v)
+        + 0.45 * _sin(0.16 * u - 4.0 * w_slow + ph)
     )
-    width = 1.0 + 0.19 * sin(q + 0.8) + 0.15 * cos(0.048 * u - w_slow + ph) + 0.09 * sin(3 * q - 0.1 * v)
+    width = 1.0 + 0.19 * _sin(q + 0.8) + 0.15 * _cos(0.048 * u - w_slow + ph) + 0.09 * _sin(3.0 * q - 0.1 * v)
     y = height + (v * width + amp * swell) * (0.72 + 0.28 * z) - 0.08 * rho * (1.0 - z)
-    if i in (3, 4, 5):
-      x0 = rho * sin(lon)
-      wake = exp(-((x0 - GDS_CX - _gds_drift(w_fast)[0]) / 60.0) ** 2)
-      y += (-10.0, -13.0, 6.0)[i - 3] * wake
-    x = sqrt(max(0.0, RADIUS**2 - y * y)) * sin(lon)
+    xr = r2 - y * y
+    base_x = _sqrt(xr) if xr > 0.0 else 0.0
+    x = base_x * _sin(lon)
     if abs(u) > limb:
-      x = copysign(sqrt(max(0.0, RADIUS**2 - y * y)) + abs(u) - limb, u)
-    return _neptune_entrain(x, y, w_fast) if (use_rolls and i in (3, 4, 5)) else (x, y)
+      x = copysign(base_x + abs(u) - limb, u)
+    return x, y
 
-  steps = ceil((limb + 4.0) * (2.5 if detail == "full" else 0.50))
-  edge = [(-limb - 4.0) + (2.0 * limb + 8.0) * j / steps for j in range(steps + 1)]
+  steps = ceil((limb + 4.0) * (1.8 if hero else 0.46))
+  span_u = 2.0 * limb + 8.0
+  inv_steps = span_u / steps
+  edge = [(-limb - 4.0) + j * inv_steps for j in range(steps + 1)]
   strip = [project(u, -half) for u in edge] + [project(u, half) for u in reversed(edge)]
-  res = path(pts_d(strip), cut_url, 0.78)
-  if wash_attr is not None:
-    res += path(pts_d(strip), getattr(pal, wash_attr), 0.36)
+  strip_d = pts_d(strip)
+  res = path(strip_d, cut_url, 0.46)
+  wash_col = getattr(pal, wash_attr) if wash_attr is not None else pal.blue
+  res += path(strip_d, wash_col, 0.56)
 
-  if detail == "full":
-    if i not in (0, 7):
+  if hero:
+    if i not in (0, 9):
       for u0, v0, rx, turn in accents:
         side = copysign(1.0, v0)
         wind = copysign(1.0, turn) * side
         length = rx * 2.05
         strength = 0.48 + 0.52 * sin(u0 * 0.02 + ph - w_slow)
         outer, inner = [], []
-        for j in range(121):
-          t = j / 120.0
+        n_curl = 68
+        for j in range(n_curl + 1):
+          t = j / n_curl
           taper = sin(t * pi) ** 1.24
           u = u0 + wind * length * (t - 0.36)
-          v = side * (half - taper * (1.6 + 0.22 * half + 0.45 * cos(t * 9 + w_slow)))
+          v = side * (half - taper * (1.6 + 0.22 * half + 0.45 * cos(t * 9.0 + w_slow)))
           h = taper * (0.40 + 0.12 * half + 0.84 * strength)
           outer.append(project(u, v - side * h))
           inner.append(project(u, v + side * h))
-        ink, op = (pal.frost, 0.30 + 0.38 * strength) if side < 0 else (pal.slate_2, 0.32 + 0.46 * strength)
+        ink, op = (pal.frost, 0.34 + 0.40 * strength) if side < 0 else (pal.slate_2, 0.32 + 0.46 * strength)
         res += path(pts_d(outer + inner[::-1]), ink, op)
     # High-altitude bright methane-ice cirrus filaments with offset Voyager-2 cloud shadow relief
-    if i in (1, 3, 5, 6):
+    if i in (1, 3, 5, 6, 8):
       for k in range(-span, span + 1):
         c = travel * (k + (w_slow - ph) / tau + 0.62)
         if abs(c) > limb + travel:
           continue
         fade = 0.48 + 0.52 * cos(c * 0.025 + ph)
-        a, b, sa, sb = [], [], [], []
-        for j in range(45):
-          t = j / 22.0 - 1.0
+        a_pts, b_pts, sa_pts, sb_pts = [], [], [], []
+        for j in range(37):
+          t = j / 18.0 - 1.0
           u = c + travel * 0.25 * t
           v = -half * 0.35 + 1.9 * sin(3.5 * t + w_slow + ph)
-          h = (1.0 - t * t) ** 1.75 * 1.55
-          a.append(project(u, v - h))
-          b.append(project(u, v + h))
-          sa.append(project(u - 1.2, v + 2.4 - h * 0.9))
-          sb.append(project(u - 1.2, v + 2.4 + h * 0.9))
-        res += path(pts_d(sa + sb[::-1]), pal.ink, 0.28 * fade)
-        res += path(pts_d(a + b[::-1]), pal.catchlight, 0.48 * fade)
-    if i in (2, 4):
+          h = (1.0 - t * t) ** 1.75 * 1.65
+          a_pts.append(project(u, v - h))
+          b_pts.append(project(u, v + h))
+          sa_pts.append(project(u - 1.2, v + 2.4 - h * 0.9))
+          sb_pts.append(project(u - 1.2, v + 2.4 + h * 0.9))
+        res += path(pts_d(sa_pts + sb_pts[::-1]), pal.ink, 0.30 * fade)
+        res += path(pts_d(a_pts + b_pts[::-1]), pal.catchlight, 0.58 * fade)
+    if i in (2, 4, 7):
       for k in range(-span, span + 1):
         c = travel * (k + (w_slow - ph) / tau + 0.25)
         if abs(c) > limb + travel:
           continue
         swoop = 0.52 + 0.48 * sin(c * 0.02 + ph)
-        a, b = [], []
-        for j in range(73):
-          t = j / 36.0 - 1.0
+        a_pts, b_pts = [], []
+        for j in range(49):
+          t = j / 24.0 - 1.0
           u = c + travel * 0.27 * t
           v = half * (0.14 + 0.30 * sin(3.0 * t + ph + w_slow) + 0.10 * sin(6.0 * t + w_slow))
           h = (1.0 - t * t) ** 2 * half * 0.15
-          a.append(project(u, v - h))
-          b.append(project(u, v + h))
-        res += path(pts_d(a + b[::-1]), pal.ink, 0.18 + 0.52 * swoop)
+          a_pts.append(project(u, v - h))
+          b_pts.append(project(u, v + h))
+        res += path(pts_d(a_pts + b_pts[::-1]), pal.ink, 0.18 + 0.46 * swoop)
   return res
 
 
@@ -256,10 +273,11 @@ def _gds_collar(w_fast: float, pal: ThemePalette, ids: SvgIds, detail: str) -> t
     tail = (9.5 * west + 6.5 * east) * exp(0.04 * v)
     return (r + tail) * cos(t), 0.53 * r * sin(t) - 0.11 * tail * cos(t)
 
-  n_edge = 260 if detail == "full" else 90
+  hero = detail in ("hero", "full")
+  n_edge = 220 if hero else 72
   edge = pts_d([pt(tau * j / n_edge, 0.0) for j in range(n_edge)])
   ink = path(edge, ids.url("cut"), 0.80) + path(edge, pal.periwinkle, 0.24)
-  if detail == "full":
+  if hero:
     for center, reach, _, _ in crests:
       for offset, width, tint, opacity, lead in (
           (0.6, 1.4, pal.ink, 0.92, 0.18),
@@ -307,7 +325,8 @@ def _great_dark_spot(w_slow: float, w_fast: float, pal: ThemePalette, ids: SvgId
     )
     return r * cos(t), r * sin(t)
 
-  n_rib = 64 if detail == "full" else 28
+  hero = detail in ("hero", "full")
+  n_rib = 56 if hero else 24
 
   def ribbon(start: float, sweep: float, r0: float, r1: float, width: float, tint: str, alpha: float, seed: float) -> str:
     left, right = [], []
@@ -320,7 +339,7 @@ def _great_dark_spot(w_slow: float, w_fast: float, pal: ThemePalette, ids: SvgId
       right.append(pt(t, r + h))
     return path(pts_d(left + right[::-1]), tint, alpha)
 
-  n_body = 180 if detail == "full" else 64
+  n_body = 160 if hero else 56
   body_d = pts_d([pt(tau * j / n_body, 43.0) for j in range(n_body)])
   deep_indigo = mix(pal.ink, pal.slate_2, 0.35)
   gds_id = ids.i("gds_grad")
@@ -370,7 +389,7 @@ def _great_dark_spot(w_slow: float, w_fast: float, pal: ThemePalette, ids: SvgId
 
   # Subtle fishtail eddy wake streaming westward behind the Great Dark Spot
   wake_svg = ""
-  if detail == "full":
+  if hero:
     wt, wb = [], []
     for j in range(36):
       u = j / 35.0
@@ -379,7 +398,8 @@ def _great_dark_spot(w_slow: float, w_fast: float, pal: ThemePalette, ids: SvgId
       hh = 7.4 * (sin(pi * u) ** 1.15) * (0.85 + 0.15 * cos(u * 6.0 - w_fast))
       wt.append((wx, wy - hh))
       wb.append((wx, wy + hh))
-    wake_svg = path(pts_d(wt + wb[::-1]), ids.url("cut"), 0.50) + path(pts_d(wt + wb[::-1]), pal.periwinkle, 0.30)
+    wake_d = pts_d(wt + wb[::-1])
+    wake_svg = path(wake_d, ids.url("cut"), 0.50) + path(wake_d, pal.periwinkle, 0.30)
 
   ef = "scale(1 .50)"
   vortex = (
@@ -394,7 +414,7 @@ def _great_dark_spot(w_slow: float, w_fast: float, pal: ThemePalette, ids: SvgId
 
   # 4 feathery companion methane-ice cirrus ribbons curving organically along the elliptical collar
   cirrus = ""
-  if detail == "full":
+  if hero:
     for t0, span_t, r_mult, h_max, ph, col, op in (
         (-2.35, 1.35, 1.01, 3.6, 0.2, pal.frost, 0.92),
         (-1.62, 1.08, 0.96, 2.8, 1.6, pal.catchlight, 0.90),
@@ -417,32 +437,31 @@ def _great_dark_spot(w_slow: float, w_fast: float, pal: ThemePalette, ids: SvgId
       cirrus += path(pts_d(sht + shb[::-1]), pal.ink, 0.28)
       cirrus += path(pts_d(top + bot[::-1]), col, op)
   storm = group(f"translate({cx:.2f} {cy:.2f})", vortex + cirrus)
-  return rotating_cloud(storm, w_slow, GDS_CX, GDS_CY) if detail == "orrery" else storm
+  return rotating_cloud(storm, w_slow, GDS_CX, GDS_CY)
 
 
 def _scooter_and_ds2(w_slow: float, w_fast: float, pal: ThemePalette, detail: str) -> str:
-  if detail != "full":
+  hero = detail in ("hero", "full")
+  if not hero:
     return ""
-  # The Scooter: sculpted bright methane teardrop with wispy shear wake (one circuit per turn)
-  sx = ((240.0 + 480.0 * (w_slow / tau)) % 480.0) - 240.0
-  s_fade = max(0.0, 1.0 - (abs(sx) / 212.0) ** 2.4)
   out = ""
-  if s_fade > 0.04:
-    wt, wb = [], []
-    for j in range(21):
-      u = j / 20.0
-      wx = sx - 44.0 * (1.0 - u) + 12.0 * u
-      wy = 28.0 + 1.8 * sin(u * 5.0 - w_fast)
-      hh = 5.2 * (u ** 0.7) * (1.0 - u) ** 0.45 * (1.0 + 0.2 * sin(u * 7.0))
-      wt.append((wx, wy - hh))
-      wb.append((wx, wy + hh))
-    out += path(pts_d(wt + wb[::-1]), pal.frost, 0.56 * s_fade)
-    out += path(
-        f"M{sx - 18:.2f},28 Q{sx + 2:.2f},21 {sx + 20:.2f},28 Q{sx + 2:.2f},35 {sx - 18:.2f},28Z",
-        pal.catchlight,
-        0.92 * s_fade,
-    )
-  # Dark Spot 2 ("Wizard's Eye"): wavy collar + rotating cobalt swirl + bright almond eye
+  # The Scooter: sculpted bright methane teardrop + wispy shear wake rotating along parallel
+  scooter_wake = []
+  wt, wb = [], []
+  for j in range(21):
+    u = j / 20.0
+    wx = -44.0 * (1.0 - u) + 12.0 * u
+    wy = 28.0 + 1.8 * sin(u * 5.0 - w_fast)
+    hh = 5.2 * (u ** 0.7) * (1.0 - u) ** 0.45 * (1.0 + 0.2 * sin(u * 7.0))
+    wt.append((wx, wy - hh))
+    wb.append((wx, wy + hh))
+  scooter = (
+      path(pts_d(wt + wb[::-1]), pal.frost, 0.56)
+      + path("M-18,28 Q2,21 20,28 Q2,35 -18,28Z", pal.catchlight, 0.94)
+  )
+  out += rotating_cloud(scooter, w_slow, 0, 28)
+
+  # Dark Spot 2 ("Wizard's Eye"): rotating synchronously with the cloud deck
   dx, dy = 86.0 + 2.0 * sin(w_fast), 58.0 + 0.6 * cos(2 * w_fast)
   n = 48
   ring = []
@@ -450,8 +469,7 @@ def _scooter_and_ds2(w_slow: float, w_fast: float, pal: ThemePalette, detail: st
     t = tau * j / n
     wob = 1.0 + 0.055 * sin(3 * t + w_fast) + 0.03 * cos(5 * t - 2 * w_fast)
     ring.append((dx + 31.0 * wob * cos(t), dy + 13.5 * wob * sin(t)))
-  out += path(pts_d(ring), pal.slate_1, 0.48)
-  out += oval(f"{dx:.2f}", f"{dy:.2f}", 25.5, 11.2, pal.ink, 0.88)
+  ds2 = path(pts_d(ring), pal.slate_1, 0.48) + oval(f"{dx:.2f}", f"{dy:.2f}", 25.5, 11.2, pal.ink, 0.88)
   la, lb = [], []
   for j in range(25):
     u = j / 24.0
@@ -460,18 +478,20 @@ def _scooter_and_ds2(w_slow: float, w_fast: float, pal: ThemePalette, detail: st
     hh = 1.8 * sin(pi * u) ** 0.85
     la.append((dx + (r - hh) * cos(t), dy + 0.44 * (r - hh) * sin(t)))
     lb.append((dx + (r + hh) * cos(t), dy + 0.44 * (r + hh) * sin(t)))
-  out += path(pts_d(la + lb[::-1]), pal.blue, 0.68)
-  out += path(
+  ds2 += path(pts_d(la + lb[::-1]), pal.blue, 0.72)
+  ds2 += path(
       f"M{dx - 9.5:.2f},{dy:.2f} Q{dx:.2f},{dy - 5.0:.2f} {dx + 9.5:.2f},{dy:.2f} "
       f"Q{dx:.2f},{dy + 5.0:.2f} {dx - 9.5:.2f},{dy:.2f}Z",
       pal.frost,
-      0.86,
+      0.88,
   )
+  out += rotating_cloud(ds2, w_slow, 86.0, 58.0)
   return out
 
 
 def _adams_ring_arcs(front: bool, w_slow: float, w_fast: float, pal: ThemePalette, detail: str) -> str:
-  if detail != "full":
+  hero = detail in ("hero", "full")
+  if not hero:
     return ""
   # 4 named clumpy Adams ring arcs (Liberté, Égalité, Fraternité, Courage) orbiting smoothly one circuit per turn
   arcs_spec = (
@@ -736,34 +756,47 @@ class NeptuneWallpaper(PlanetWallpaper):
       f_slow: float,
       palette: ThemePalette,
       *,
-      detail: str = "full",
+      detail: str = "hero",
       id_prefix: str = "",
       anim: dict | None = None,
       illumination: str = "",
+      sun: Sun = Sun(-35, .55),
   ) -> str:
     ids = SvgIds(id_prefix)
+    hero = detail in ("hero", "full")
+    d_key = "hero" if hero else "orrery"
     w_slow = tau * f_slow / self.surface_frames
     w_fast = tau * f_fast / FAST_FRAMES
     ball_id = ids.i("ball")
     p = render_cut_grad(palette, ids)
     c_url = ids.url("cut")
-    back_arcs = _adams_ring_arcs(False, w_slow, w_fast, palette, "full")
-    front_arcs = _adams_ring_arcs(True, w_slow, w_fast, palette, "full")
+    back_arcs = _adams_ring_arcs(False, w_slow, w_fast, palette, d_key)
+    front_arcs = _adams_ring_arcs(True, w_slow, w_fast, palette, d_key)
 
+    sa = radians(sun.angle)
+    fx = round(76.0 * sun.lateral * cos(sa), 1)
+    fy = round(76.0 * sun.lateral * sin(sa), 1)
     inner = f'<clipPath id="{ball_id}"><circle r="{RADIUS}"/></clipPath><g clip-path="url(#{ball_id})">'
     inner += oval(0, 0, RADIUS + 3, RADIUS + 3, palette.ink)
     inner += (
-        f'<radialGradient id="{ids.i("nhaze")}" gradientUnits="userSpaceOnUse" cx="62" cy="-102" r="250">'
-        f'<stop offset="0" stop-color="{palette.blue}" stop-opacity=".92"/>'
-        f'<stop offset=".68" stop-color="{palette.slate_2}" stop-opacity=".70"/>'
-        f'<stop offset="1" stop-color="{palette.ink}" stop-opacity=".30"/>'
+        f'<radialGradient id="{ids.i("nhaze")}" gradientUnits="userSpaceOnUse" cx="{fx}" cy="{fy}" r="256">'
+        f'<stop offset="0" stop-color="{palette.blue}" stop-opacity=".95"/>'
+        f'<stop offset=".62" stop-color="{palette.slate_2}" stop-opacity=".76"/>'
+        f'<stop offset="1" stop-color="{palette.ink}" stop-opacity=".38"/>'
         "</radialGradient>"
         + oval(0, 0, RADIUS, RADIUS, ids.url("nhaze"))
     )
-    inner += "".join(_neptune_current(i, w_slow, w_fast, c_url, palette, detail) for i in range(len(ORRERY_BELTS if detail == "orrery" else NEPTUNE_BELTS)))
-    inner += _great_dark_spot(w_slow, w_fast, palette, ids, detail)
-    inner += _scooter_and_ds2(w_slow, w_fast, palette, "full")
-    inner += limb_shading_svg(RADIUS, palette, ids, "limb", max_op=0.68)
+    inner += "".join(_neptune_current(i, w_slow, w_fast, c_url, palette, d_key) for i in range(len(ORRERY_BELTS)))
+    inner += _great_dark_spot(w_slow, w_fast, palette, ids, d_key)
+    inner += _scooter_and_ds2(w_slow, w_fast, palette, d_key)
+    if hero:
+      rim_op = 0.50 + 0.12 * sin(w_fast)
+      inner += group(
+          f"rotate({sun.angle:.2f})",
+          f'<circle r="{RADIUS - 2}" fill="none" stroke="{palette.ice}" stroke-width="3.6" '
+          f'stroke-dasharray="250 1200" stroke-dashoffset="-125" stroke-linecap="round" stroke-opacity="{rim_op:.3f}"/>',
+      )
+    inner += limb_shading_svg(RADIUS, palette, ids, "limb", max_op=0.62, sun=sun)
     inner += illumination + "</g>"
     return p + back_arcs + inner + limb_outline(palette) + front_arcs
 

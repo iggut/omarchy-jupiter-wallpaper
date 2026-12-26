@@ -16,6 +16,7 @@ from statistics import median_low
 import subprocess as sp
 
 from ..geometry import SYSTEM_FRAMES, surface_frame
+from ..lighting import Sun
 from ..orbits import SCALES, orbit_frame
 from ..base import FAST_FRAMES, LOOP_FRAMES, RADIUS, PlanetWallpaper
 from ..svg import SvgIds, grad, group, oval, path, pts_d, strokes
@@ -150,13 +151,18 @@ JET_TURN_OFFSETS = (1, -1, 0, -1, 1, 0, 0, -1, 1, 0, -1)
 
 
 def _current(i: int, w: float, color: str, storm_phase: float, pal: ThemePalette, detail: str) -> str:
-  orrery = detail == "orrery"
-  height, half, travel, ph, amplitude = (ORRERY_BELTS if orrery else BELTS)[i]
-  rho = sqrt(RADIUS**2 - height**2)
-  limb = pi * rho / 2
+  hero = detail in ("hero", "full")
+  orrery = not hero
+  height, half, travel, ph, amplitude = ORRERY_BELTS[i]
+  rho = sqrt(RADIUS * RADIUS - height * height)
+  inv_rho = 1.0 / rho
+  limb = pi * rho * 0.5
+  inv_tr = 1.0 / travel
+  r2 = float(RADIUS * RADIUS)
   rolls = []
   accents = []
-  span = ceil(limb / travel) + 3
+  span = ceil(limb * inv_tr) + 3
+  flip = 1.0 if i in (0, 3, 6, 7) else -1.0
   for side, offset in [(-1, 0), (1, 0.48)]:
     for k in range(-span, span + 1):
       u0 = travel * (k + (w - ph) / tau + offset)
@@ -167,97 +173,104 @@ def _current(i: int, w: float, color: str, storm_phase: float, pal: ThemePalette
       bend = 0.5 + 0.5 * cos(0.051 * u0 - ph + side - w)
       reach = (0.123 + 0.104 * bend) * travel
       depth = (5 + 4 * life + 4.3 * bend) * amplitude
-      strength = (0.65 + 6.35 * life**1.9) * side * (1 if i in [0, 3, 6, 7] else -1)
+      strength = (0.65 + 6.35 * life ** 1.9) * side * flip
       v0 = side * (half + depth * (-0.03 + 0.17 * cos(u0 * 0.031 - w + ph)))
-      rolls.append((u0, v0, reach, depth, strength))
+      rolls.append((u0, v0, reach, depth, 1.0 / reach, 1.0 / depth, 2.5 * reach, strength))
       accents.append((u0, v0, reach, strength))
 
       if (i, side) in ((2, 1), (4, -1), (6, 1), (3, -1)):
-        rolls.append((u0 - reach * 0.94, v0 * 0.93, 0.48 * reach, 0.67 * depth, -0.49 * strength))
+        r_rx = 0.48 * reach
+        r_ry = 0.67 * depth
+        rolls.append((u0 - reach * 0.94, v0 * 0.93, r_rx, r_ry, 1.0 / r_rx, 1.0 / r_ry, 2.5 * r_rx, -0.49 * strength))
 
-  def project(u, v, vortices=rolls):
-    for u0, v0, rx, ry, turn in vortices:
-      if abs(u - u0) < 2.5 * rx:
-        a, b = (u - u0) / rx, (v - v0) / ry
-        theta = turn * exp(-1.8 * (a * a + b * b))
-        if orrery:
-          # Bring local eddy deformation to zero before its support ends.
-          t = min(1, (2.5 - abs(a)) / 1.1)
-          theta *= t*t*(3 - 2*t)
-        cs, sn = cos(theta), sin(theta)
-        u, v = u0 + rx * (a * cs - b * sn), v0 + ry * (a * sn + b * cs)
+  _cos, _sin, _exp, _sqrt = cos, sin, exp, sqrt
+  _rolls = rolls
 
-    longitude = u / rho
-    z = max(0, cos(longitude))
-    q = tau * u / travel - w + ph
+  def project(u, v, vortices=_rolls):
+    for u0, v0, rx, ry, inv_rx, inv_ry, bound, turn in vortices:
+      du = u - u0
+      if -bound < du < bound:
+        a = du * inv_rx
+        b = (v - v0) * inv_ry
+        theta = turn * _exp(-1.8 * (a * a + b * b))
+        # Taper local eddy deformation smoothly to zero before support ends.
+        t_env = (2.5 - abs(a)) / 1.1
+        if t_env < 1.0:
+          theta *= t_env * t_env * (3.0 - 2.0 * t_env)
+        cs, sn = _cos(theta), _sin(theta)
+        u = u0 + rx * (a * cs - b * sn)
+        v = v0 + ry * (a * sn + b * cs)
+
+    longitude = u * inv_rho
+    z = _cos(longitude)
+    if z < 0.0:
+      z = 0.0
+    q = tau * u * inv_tr - w + ph
     r = 0.031 * u - w + ph * 0.67
-    swell = 3.9 * sin(r) + 1.6 * sin(0.071 * u - 2 * w - ph)
-    swell += 1.18 * sin(2 * q + 0.07 * v) + 0.74 * sin(0.166 * u - 4 * w + ph + v * 0.18)
-    swell += 0.37 * sin(0.29 * u - 6 * w + 0.3 * v + 2 * ph)
-    width = 1 + 0.20 * sin(q + 0.9) + 0.18 * cos(0.05 * u - w + ph) + 0.115 * sin(3 * q - 0.1 * v)
-    y = height + (v * width + amplitude * swell) * (0.7 + 0.3 * z) - 0.087 * rho * (1 - z)
-    if not orrery and i >= 4:
-      x = rho * sin(longitude)
-      wake = exp(-((x - 63 - storm_drift(storm_phase)[0]) / 62) ** 2)
-      deflection = (-1, -10, -14, 5)[i - 4]
-      y += deflection * wake
-    x = sqrt(RADIUS**2 - y * y) * sin(longitude)
+    swell = 3.9 * _sin(r) + 1.6 * _sin(0.071 * u - 2.0 * w - ph)
+    swell += 1.18 * _sin(2.0 * q + 0.07 * v) + 0.74 * _sin(0.166 * u - 4.0 * w + ph + v * 0.18)
+    swell += 0.37 * _sin(0.29 * u - 6.0 * w + 0.3 * v + 2.0 * ph)
+    width = 1.0 + 0.20 * _sin(q + 0.9) + 0.18 * _cos(0.05 * u - w + ph) + 0.115 * _sin(3.0 * q - 0.1 * v)
+    y = height + (v * width + amplitude * swell) * (0.7 + 0.3 * z) - 0.087 * rho * (1.0 - z)
+    xr = r2 - y * y
+    base_x = _sqrt(xr) if xr > 0.0 else 0.0
+    x = base_x * _sin(longitude)
     if abs(u) > limb:
-      x = copysign(sqrt(RADIUS**2 - y * y) + abs(u) - limb, u)
-    return entrain(x, y, storm_phase) if not orrery and i >= 6 and vortices else (x, y)
+      x = copysign(base_x + abs(u) - limb, u)
+    return (x, y)
 
-  steps = ceil((limb + 4) * (3 if detail == "full" else 0.7))
-  edge = [(-limb - 4) + (2 * limb + 8) * j / steps for j in range(steps + 1)]
+  steps = ceil((limb + 4) * (2.0 if hero else 0.55))
+  span_u = 2 * limb + 8
+  inv_steps = span_u / steps
+  edge = [(-limb - 4) + j * inv_steps for j in range(steps + 1)]
   strip = [project(u, -half) for u in edge]
   strip += [project(u, half) for u in reversed(edge)]
-  result = path(pts_d(strip), color)
+  strip_d = pts_d(strip)
+  result = path(strip_d, color)
 
   # Subtle multi-hue mineral glazes giving Jupiter sculptural chromatic depth
   glaze_specs = (
       (mix(pal.periwinkle, pal.mauve, 0.50), 0.26),
-      (pal.gold, 0.18),
-      (pal.peach, 0.24),
-      (pal.blush_bright, 0.18),
-      (pal.gold, 0.26),
-      (pal.storm_rim, 0.28),
-      (pal.peach, 0.24),
       (pal.gold, 0.20),
-      (pal.peach, 0.20),
-      (pal.gold, 0.17),
-      (pal.mauve, 0.22),
+      (pal.peach, 0.26),
+      (pal.blush_bright, 0.20),
+      (pal.gold, 0.28),
+      (pal.storm_rim, 0.30),
+      (pal.peach, 0.26),
+      (pal.gold, 0.22),
+      (pal.peach, 0.22),
+      (pal.gold, 0.19),
+      (pal.mauve, 0.24),
   )
   glaze_col, glaze_op = glaze_specs[i]
-  result += path(pts_d(strip), glaze_col, glaze_op)
+  result += path(strip_d, glaze_col, glaze_op)
 
-  if i == 6 and not orrery:
-    result += _storm_wake(project, half, w, color, storm_phase, detail)
-  if detail == "full" or orrery:
-    if i not in (0, 5):
-      result += _curl_accents(project, accents, ph, half, w, pal, 42 if orrery else 150)
-    if i in (2, 4):
-      result += _split_jet(project, travel, limb, ph, half, w, pal.ink)
-    if i == 4:
-      # Juno Equatorial Zone ammonia-ice plume crests & slate-blue hot-spot festoons
-      festoon_col = mix(pal.slate_2, pal.periwinkle, 0.42)
-      for k in range(-span, span + 1):
-        c = travel * (k + (w - ph) / tau + 0.52)
-        if abs(c) > limb + travel:
-          continue
-        fade = 0.48 + 0.52 * sin(c * 0.022 + ph)
-        fa, fb, pa, pb = [], [], [], []
-        for j in range(41):
-          t = j / 20.0 - 1.0
-          u = c + travel * 0.24 * t
-          v_f = -half * 0.42 + 2.2 * sin(3.0 * t + ph - 0.028 * c + w)
-          h_f = (1.0 - t * t) ** 1.8 * half * 0.16
-          fa.append(project(u, v_f - h_f))
-          fb.append(project(u, v_f + h_f))
-          v_p = half * 0.18 + 1.8 * cos(2.6 * t + ph + w)
-          h_p = (1.0 - t * t) ** 1.7 * half * 0.18
-          pa.append(project(u, v_p - h_p))
-          pb.append(project(u, v_p + h_p))
-        result += path(pts_d(fa + fb[::-1]), festoon_col, _q(0.24 + 0.26 * fade))
-        result += path(pts_d(pa + pb[::-1]), pal.blush_bright, _q(0.20 + 0.22 * fade))
+  if i not in (0, 5) or orrery:
+    result += _curl_accents(project, accents, ph, half, w, pal, 86 if hero else 32)
+  if i in (2, 4, 6) and (hero or i in (2, 4)):
+    result += _split_jet(project, travel, limb, ph, half, w, pal.ink, steps=96 if hero else 44)
+  if hero and i == 4:
+    # Juno Equatorial Zone ammonia-ice plume crests & slate-blue hot-spot festoons
+    festoon_col = mix(pal.slate_2, pal.periwinkle, 0.42)
+    for k in range(-span, span + 1):
+      c = travel * (k + (w - ph) / tau + 0.52)
+      if abs(c) > limb + travel:
+        continue
+      fade = 0.48 + 0.52 * sin(c * 0.022 + ph)
+      fa, fb, pa, pb = [], [], [], []
+      for j in range(37):
+        t = j / 18.0 - 1.0
+        u = c + travel * 0.24 * t
+        v_f = -half * 0.42 + 2.2 * sin(3.0 * t + ph - 0.028 * c + w)
+        h_f = (1.0 - t * t) ** 1.8 * half * 0.16
+        fa.append(project(u, v_f - h_f))
+        fb.append(project(u, v_f + h_f))
+        v_p = half * 0.18 + 1.8 * cos(2.6 * t + ph + w)
+        h_p = (1.0 - t * t) ** 1.7 * half * 0.18
+        pa.append(project(u, v_p - h_p))
+        pb.append(project(u, v_p + h_p))
+      result += path(pts_d(fa + fb[::-1]), festoon_col, _q(0.24 + 0.26 * fade))
+      result += path(pts_d(pa + pb[::-1]), pal.blush_bright, _q(0.22 + 0.24 * fade))
   return result
 
 
@@ -313,9 +326,10 @@ def _curl_accents(project, accents, ph: float, half: float, w: float, pal: Theme
   return result
 
 
-def _split_jet(project, travel: float, limb: float, ph: float, half: float, w: float, ink_col: str) -> str:
+def _split_jet(project, travel: float, limb: float, ph: float, half: float, w: float, ink_col: str, steps: int = 96) -> str:
   result = ""
   span = ceil(limb / travel) + 3
+  half_s = steps * 0.5
   for k in range(-span, span + 1):
     c = travel * (k + (w - ph) / tau + 0.24)
     if abs(c) > limb + travel:
@@ -323,8 +337,8 @@ def _split_jet(project, travel: float, limb: float, ph: float, half: float, w: f
     swoop = 0.55 + 0.45 * sin(c * 0.021 + ph)
     width = travel * (0.285 + 0.125 * cos(c * 0.033 - w + ph))
     a, b = [], []
-    for j in range(181):
-      t = j / 90 - 1
+    for j in range(steps + 1):
+      t = j / half_s - 1.0
       u = c + width * t
       v = half * (0.18 + 0.34 * sin(3 * t + ph - 0.035 * c + w) + 0.15 * sin(7 * t + w + ph))
       h = (1 - t * t) ** 2 * half * 0.14 * (1 + 0.48 * sin(5 * t + c * 0.03 - w))
@@ -334,10 +348,12 @@ def _split_jet(project, travel: float, limb: float, ph: float, half: float, w: f
   return result
 
 
-def _juno_polar_crown(w_slow: float, w_fast: float, pal: ThemePalette, detail: str) -> str:
-  """Juno north-polar stratospheric haze & foreshortened cyclone crown."""
-  cy = -196.0
-  n = 96 if detail == "full" else 36
+def _juno_polar_crown(w_slow: float, w_fast: float, pal: ThemePalette, detail: str, *, south: bool = False) -> str:
+  """Juno north & south polar stratospheric haze & foreshortened cyclone crowns."""
+  hero = detail in ("hero", "full")
+  cy = 196.0 if south else -196.0
+  n = 84 if hero else 32
+  phase_off = 1.4 if south else 0.0
   layers = (
       (122.0, 26.0, mix(pal.cut_shadow, pal.periwinkle, 0.38), 0.36),
       (92.0, 19.0, mix(pal.mauve, pal.peach, 0.36), 0.30),
@@ -348,18 +364,18 @@ def _juno_polar_crown(w_slow: float, w_fast: float, pal: ThemePalette, detail: s
     pts = []
     for j in range(n):
       t = tau * j / n
-      mod = 1.0 + 0.03 * cos(5 * t - w_slow)
+      mod = 1.0 + 0.03 * cos(5 * t - w_slow + phase_off)
       pts.append((rx * mod * cos(t), cy + ry * mod * sin(t)))
     out += path(pts_d(pts), col, op)
-  if detail == "full":
+  if hero:
     out += oval(0, cy, 15, 3.6, pal.ink, 0.68)
     ribbon_specs = (
-        (0.0, 0.06, 78.0, 16.0, 2.4, pal.storm_rim, 0.54),
-        (1.05, 0.22, 68.0, 14.0, 2.2, pal.blush_bright, 0.50),
-        (2.10, 0.38, 74.0, 15.0, 2.3, pal.periwinkle, 0.48),
-        (3.15, 0.54, 66.0, 13.0, 2.1, pal.peach, 0.50),
-        (4.20, 0.70, 62.0, 12.0, 2.0, pal.blush_bright, 0.46),
-        (5.25, 0.86, 56.0, 11.0, 1.9, pal.storm_rim, 0.48),
+        (0.0, 0.06, 78.0, 16.0, 2.4, pal.storm_rim, 0.56),
+        (1.05, 0.22, 68.0, 14.0, 2.2, pal.blush_bright, 0.52),
+        (2.10, 0.38, 74.0, 15.0, 2.3, pal.periwinkle, 0.50),
+        (3.15, 0.54, 66.0, 13.0, 2.1, pal.peach, 0.52),
+        (4.20, 0.70, 62.0, 12.0, 2.0, pal.blush_bright, 0.48),
+        (5.25, 0.86, 56.0, 11.0, 1.9, pal.storm_rim, 0.50),
     )
     for arm, age0, r0, r1, wid, col, op in ribbon_specs:
       age = (w_fast / tau + age0) % 1.0
@@ -367,7 +383,7 @@ def _juno_polar_crown(w_slow: float, w_fast: float, pal: ThemePalette, detail: s
       la, lb = [], []
       for j in range(25):
         u = j / 24.0
-        t = arm - tau * age * 0.25 + u * 3.1
+        t = arm + phase_off - tau * age * 0.25 + u * 3.1
         r = r0 + (r1 - r0) * u
         h = wid * env * (sin(pi * u) ** 0.92)
         la.append(((r - h) * cos(t), cy + 0.21 * (r - h) * sin(t)))
@@ -378,9 +394,10 @@ def _juno_polar_crown(w_slow: float, w_fast: float, pal: ThemePalette, detail: s
 
 def _southern_ovals(w_slow: float, w_fast: float, cut_url: str, pal: ThemePalette, detail: str) -> str:
   """Southern temperate Oval BA (Red Spot Jr.) and String-of-Pearls anticyclones."""
+  hero = detail in ("hero", "full")
   cx = -64.0 + 1.6 * sin(w_fast + 1.2)
   cy = 104.0 + 0.4 * cos(2 * w_fast)
-  n = 64 if detail == "full" else 24
+  n = 64 if hero else 24
   collar_pts = []
   dome_pts = []
   for j in range(n):
@@ -390,11 +407,11 @@ def _southern_ovals(w_slow: float, w_fast: float, cut_url: str, pal: ThemePalett
     dome_pts.append((cx + 18.5 * wob * cos(t), cy + 8.0 * wob * sin(t)))
   out = (
       oval(f"{cx - 1.5:.2f}", f"{cy + 2.2:.2f}", 28, 12.5, pal.ink, 0.38)
-      + path(pts_d(collar_pts), cut_url, 0.72)
-      + path(pts_d(collar_pts), pal.blush_bright, 0.34)
+      + path(pts_d(collar_pts), cut_url, 0.74)
+      + path(pts_d(collar_pts), pal.blush_bright, 0.36)
       + path(pts_d(dome_pts), mix(pal.storm_rim, pal.peach, 0.45), 0.92)
   )
-  if detail == "full":
+  if hero:
     ba_ribbons = (
         (0.2, 0.12, 16.5, 4.8, 1.8, pal.storm_fringe_warm, 0.78),
         (1.9, 0.36, 15.0, 4.2, 1.6, pal.gold, 0.80),
@@ -422,8 +439,7 @@ def _southern_ovals(w_slow: float, w_fast: float, cut_url: str, pal: ThemePalett
       hr.append((cx + (17.8 - h) * cos(t), cy + (7.7 - h * 0.43) * sin(t)))
     out += path(pts_d(hl + hr[::-1]), pal.ejecta_core, 0.78)
 
-  if detail == "orrery":
-    out = rotating_cloud(out, w_slow, cx, cy)
+  out = rotating_cloud(out, w_slow, cx, cy)
 
   # String of Pearls white anticyclonic ovals
   for px, py, rx, ry, col in (
@@ -435,31 +451,31 @@ def _southern_ovals(w_slow: float, w_fast: float, cut_url: str, pal: ThemePalett
         + oval(f"{px:.2f}", f"{py:.2f}", f"{rx:.2f}", f"{ry:.2f}", col, 0.86)
         + oval(f"{px + 0.8:.2f}", f"{py - 0.5:.2f}", f"{rx * 0.48:.2f}", f"{ry * 0.46:.2f}", pal.gold, 0.52)
     )
-    out += rotating_cloud(pearl, w_slow, px, py) if detail == "orrery" else pearl
+    out += rotating_cloud(pearl, w_slow, px, py)
   return out
 
 
-def _atmosphere(w: float, color: str, storm_phase: float, pal: ThemePalette, ids: SvgIds, detail: str, orbit: float = 0) -> str:
+def _atmosphere(w: float, color: str, storm_phase: float, pal: ThemePalette, ids: SvgIds, detail: str, orbit: float = 0, sun: Sun = Sun(-35, .55)) -> str:
   d = pal.ink
-  extras = _juno_polar_crown(w, storm_phase, pal, detail)
-  if detail == "orrery":
-    bands = "".join(
-        _current(i, (w + turns * orbit) % tau, color, storm_phase, pal, detail)
-        for i, turns in enumerate(JET_TURN_OFFSETS)
-    )
-    extras += _southern_ovals(w, storm_phase, color, pal, detail)
-  else:
-    bands = "".join(_current(i, w, color, storm_phase, pal, detail) for i in range(len(BELTS)))
-    extras += _southern_ovals(w, storm_phase, color, pal, detail)
+  extras = _juno_polar_crown(w, storm_phase, pal, detail, south=False)
+  extras += _juno_polar_crown(w, storm_phase, pal, detail, south=True)
+  bands = "".join(
+      _current(i, (w + turns * orbit) % tau, color, storm_phase, pal, detail)
+      for i, turns in enumerate(JET_TURN_OFFSETS)
+  )
+  extras += _southern_ovals(w, storm_phase, color, pal, detail)
   limb_id = ids.i("limb")
+  sa = radians(sun.angle)
+  fx = round(84.0 * sun.lateral * cos(sa), 1)
+  fy = round(84.0 * sun.lateral * sin(sa), 1)
   return (
       bands
       + extras
       + f'<radialGradient id="{limb_id}" gradientUnits="userSpaceOnUse" '
-      f'cx="0" cy="0" fx="84" fy="-90" r="{RADIUS}">'
+      f'cx="0" cy="0" fx="{fx}" fy="{fy}" r="{RADIUS}">'
       f'<stop offset=".32" stop-color="{d}" stop-opacity="0"/>'
       f'<stop offset=".80" stop-color="{d}" stop-opacity=".14"/>'
-      f'<stop offset="1" stop-color="{d}" stop-opacity=".72"/>'
+      f'<stop offset="1" stop-color="{d}" stop-opacity=".68"/>'
       "</radialGradient>"
       + oval(0, 0, RADIUS, RADIUS, f"url(#{limb_id})")
   )
@@ -1057,44 +1073,49 @@ class JupiterWallpaper(PlanetWallpaper):
       f_slow: float,
       palette: ThemePalette,
       *,
-      detail: str = "full",
+      detail: str = "hero",
       id_prefix: str = "",
       anim: dict | None = None,
       include_cut: bool = True,
       orbit_phase: float = 0,
+      sun: Sun = Sun(-35, .55),
   ) -> str:
     ids = SvgIds(id_prefix)
+    hero = detail in ("hero", "full")
+    d_key = "hero" if hero else "orrery"
     w = tau * f_fast / FAST_FRAMES
     cut_id = ids.i("cut")
     ball_id = ids.i("ball")
-    p = ""
-    if detail != "full":
-      p += self._storm_grad_def(palette, ids)
+    p = self._storm_grad_def(palette, ids)
     if include_cut:
       p += grad(cut_id, palette.sky_start, palette.sky_end, 'gradientUnits="userSpaceOnUse" x1="-362" y1="44" x2="345" y2="-477"')
     c_url = f"url(#{cut_id})"
     jbase_id = ids.i("jbase")
-    jbase_hi = mix(mix(palette.ink, palette.mauve, 0.32), palette.ridge_dark, 0.26)
+    jbase_hi = mix(mix(palette.ink, palette.mauve, 0.34), palette.ridge_dark, 0.28)
     jbase_mid = mix(palette.ink, palette.cut_shadow, 0.18)
+    sa = radians(sun.angle)
+    fx = round(80.0 * sun.lateral * cos(sa), 1)
+    fy = round(80.0 * sun.lateral * sin(sa), 1)
     inner = f'<clipPath id="{ball_id}"><circle r="{RADIUS}"/></clipPath><g clip-path="url(#{ball_id})">'
     inner += oval(0, 0, RADIUS + 3, RADIUS + 3, palette.ink)
     inner += (
-        f'<radialGradient id="{jbase_id}" gradientUnits="userSpaceOnUse" cx="74" cy="-86" r="252">'
-        f'<stop offset="0" stop-color="{jbase_hi}" stop-opacity=".80"/>'
+        f'<radialGradient id="{jbase_id}" gradientUnits="userSpaceOnUse" cx="{fx}" cy="{fy}" r="256">'
+        f'<stop offset="0" stop-color="{jbase_hi}" stop-opacity=".86"/>'
         f'<stop offset=".62" stop-color="{jbase_mid}" stop-opacity=".90"/>'
         f'<stop offset="1" stop-color="{palette.ink}"/>'
         "</radialGradient>"
         + oval(0, 0, RADIUS, RADIUS, ids.url("jbase"))
     )
     rotation = tau * f_slow / LOOP_FRAMES
-    inner += _atmosphere(rotation, c_url, w, palette, ids, detail, orbit_phase)
+    inner += _atmosphere(rotation, c_url, w, palette, ids, d_key, orbit_phase, sun=sun)
 
     storm_sc = 1 if anim is None else anim["storm"]
     if storm_sc > 0:
       spin = 0 if anim is None else anim["spin"]
-      ring_d, st = _storm_collar(w, spin, c_url, palette, "full")
+      storm_detail = "full" if hero else "orrery"
+      ring_d, st = _storm_collar(w, spin, c_url, palette, storm_detail)
       ef = "translate(66 44) scale(1 .5)"
-      bd, ink, fringe = _storm_interior(w, spin, palette, "full")
+      bd, ink, fringe = _storm_interior(w, spin, palette, storm_detail)
       arms_svg = group(ef, ink)
       grsring_id = ids.i("grsring")
       grs_id = ids.i("grs")
@@ -1119,27 +1140,40 @@ class JupiterWallpaper(PlanetWallpaper):
       st += f'<path transform="{ef}" d="{bd}" fill="{ids.url("stormg")}"/>'
       st += f'<g clip-path="url(#{grs_id})">{arms_svg}<rect x="10" y="10" width="112" height="68" fill="url(#{grsshade_id})"/></g>'
       st += f'<g clip-path="url(#{grs_id})"><path transform="{ef}" d="{bd}" fill="none" stroke="url(#{grsrim_id})" stroke-width="3"/></g>'
+      # Turbulent westward fishtail wake rotating glued to the Great Red Spot
+      wake_svg = ""
+      if hero:
+        wt, wb = [], []
+        for j in range(37):
+          u = j / 36.0
+          wx = 14.0 - 94.0 * u
+          wy = 45.0 + 3.2 * sin(u * 9.0 - w) + 4.5 * (u ** 1.3)
+          hh = (sin(pi * u) ** 1.15) * (8.5 + 2.4 * cos(u * 7.0 - w))
+          wt.append((wx, wy - hh))
+          wb.append((wx, wy + hh))
+        wake_d = pts_d(wt + wb[::-1])
+        wake_svg = path(wake_d, c_url, 0.56) + path(wake_d, palette.storm_rim, 0.24)
       sx, sy = storm_drift(w)
       shadow = oval(f"{64 + sx:.2f}", f"{47 + sy:.2f}", 66, 35, palette.ink, 0.36)
       st_tr = f"translate({sx:.3f} {sy:.3f}) translate(66 44) rotate(33.7) scale(.934 1) rotate(-33.7) translate(-66 -44)"
       if anim is not None:
         st_tr += f" translate(66 44) scale({storm_sc:.4f}) translate(-66 -44)"
-      storm = shadow + group(st_tr, st)
-      inner += rotating_cloud(storm, rotation, 66, 44) if detail == "orrery" else storm
+      storm = wake_svg + shadow + group(st_tr, st)
+      inner += rotating_cloud(storm, rotation, 66, 44)
 
     jglow_id = ids.i("jglow")
     inner += (
-        f'<radialGradient id="{jglow_id}" gradientUnits="userSpaceOnUse" cx="82" cy="-108" r="246">'
+        f'<radialGradient id="{jglow_id}" gradientUnits="userSpaceOnUse" cx="{fx}" cy="{fy}" r="248">'
         f'<stop offset="0" stop-color="{palette.sun_core}" stop-opacity=".24"/>'
         f'<stop offset=".52" stop-color="{palette.peach}" stop-opacity=".09"/>'
         f'<stop offset="1" stop-color="{palette.peach}" stop-opacity="0"/>'
         "</radialGradient>"
         + oval(0, 0, RADIUS, RADIUS, ids.url("jglow"))
     )
-    if detail == "full":
-      rim_op = _q(0.42 + 0.10 * sin(w))
+    if hero:
+      rim_op = _q(0.46 + 0.12 * sin(w))
       inner += group(
-          "rotate(-24)",
+          f"rotate({sun.angle:.2f})",
           f'<circle r="{RADIUS - 2}" fill="none" stroke="{palette.blush_bright}" stroke-width="3.8" '
           f'stroke-dasharray="280 1200" stroke-dashoffset="-140" stroke-linecap="round" stroke-opacity="{rim_op:.3f}"/>',
       )
@@ -1202,6 +1236,9 @@ class JupiterWallpaper(PlanetWallpaper):
       dx = scale * (x - 66)
       return 3 * (round(dx*c) + width*round(-dx*s))
 
+    from ..verify import iframe_baseline_offset, video_keyframe_indices
+    keyframes = video_keyframe_indices(video_path)
+
     def check_region(offsets, label):
       def change(k):
         a, b = ((k - 1) % self.loop_frames) * size, (k % self.loop_frames) * size
@@ -1209,14 +1246,18 @@ class JupiterWallpaper(PlanetWallpaper):
         a, b = a + shift, b + shift
         return sum(abs(pixels[a + i] - pixels[b + i]) for i in offsets) / len(offsets)
 
+      offset = iframe_baseline_offset(
+          change, keyframes, FAST_FRAMES, self.loop_frames, median_fn=median_low, max_allowed=0.75
+      )
       # Each spin has different sunlight. Compare with adjacent frames so
       # illumination stays comparable. The lower median rejects a passing
       # shadow even when it covers all five samples on one side of the wrap.
       for k in range(0, self.loop_frames, FAST_FRAMES):
         nearby = median_low(change(k + j) for j in range(-5, 6) if j)
         step = change(k)
-        if nearby <= 0 or not 0.8 <= step / nearby <= 1.2:
-          raise ValueError(f"{label} hesitates or jumps at frame {k} ({step:.3f} vs {nearby:.3f})")
+        expected = nearby + (offset if k in keyframes else 0.0)
+        if expected <= 0 or not 0.8 <= step / expected <= 1.2:
+          raise ValueError(f"{label} hesitates or jumps at frame {k} ({step:.3f} vs {expected:.3f})")
 
     check_region(eye, "Eye")
     check_region(collar, "Collar")

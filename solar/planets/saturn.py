@@ -10,7 +10,7 @@ active Omarchy ``ThemePalette`` across dark, light, and monochrome themes.
 
 from __future__ import annotations
 
-from math import atan2, ceil, copysign, cos, exp, hypot, pi, sin, sqrt, tau
+from math import atan2, ceil, copysign, cos, exp, hypot, pi, radians, sin, sqrt, tau
 from pathlib import Path
 
 from ..base import FAST_FRAMES, LOOP_FRAMES, RADIUS, PlanetWallpaper
@@ -19,7 +19,7 @@ from ..geometry import SYSTEM_FRAMES
 from ..orbits import limb_outline, orbit_frame
 from ..intro import back_out, default_intro_params
 from ..svg import SvgIds, group, oval, path, pts_d, render_cut_grad, strokes
-from ..surface import SurfaceMap, render_eye_pair
+from ..surface import SurfaceMap, render_eye_pair, rotating_cloud
 from ..theme import ThemePalette, mix
 
 OBLATE = 0.92
@@ -145,15 +145,20 @@ def _saturn_current(
     pal: ThemePalette,
     detail: str,
 ) -> str:
+  hero = detail in ("hero", "full")
   height, half, travel, ph, amplitude, wash_attr = SATURN_BELTS[i]
   rho = _ellipse_x_limit(height)
   if rho < 8.0:
     return ""
-  limb = pi * rho / 2.0
+  inv_rho = 1.0 / rho
+  limb = pi * rho * 0.5
+  inv_tr = 1.0 / travel
+  inv_pr2 = 1.0 / (POLAR_RY * POLAR_RY)
 
   rolls = []
   accents = []
-  span = ceil(limb / travel) + 3
+  span = ceil(limb * inv_tr) + 3
+  flip = 1.0 if i in (0, 3, 5, 7) else -1.0
   for side, offset in ((-1, 0.0), (1, 0.5)):
     for k in range(-span, span + 1):
       u0 = travel * (k + (w_slow - ph) / tau + offset)
@@ -164,54 +169,66 @@ def _saturn_current(
       bend = 0.5 + 0.5 * cos(0.046 * u0 - ph + side - w_slow)
       reach = (0.14 + 0.09 * bend) * travel
       depth = (3.8 + 3.0 * life + 2.4 * bend) * amplitude
-      strength = (0.55 + 4.35 * life**1.8) * side * (1 if i in (0, 3, 5, 7) else -1)
+      strength = (0.55 + 4.35 * life ** 1.8) * side * flip
       v0 = side * (half + depth * (-0.02 + 0.16 * cos(u0 * 0.029 - w_slow + ph)))
-      rolls.append((u0, v0, reach, depth, strength))
+      rolls.append((u0, v0, reach, depth, 1.0 / reach, 1.0 / depth, 2.3 * reach, strength))
       accents.append((u0, v0, reach, strength))
-      # Secondary counter-eddies weaving liquid interlocking curls on major belts
       if (i, side) in ((2, 1), (3, -1), (4, -1), (6, 1)):
-        rolls.append((u0 - reach * 0.92, v0 * 0.92, 0.48 * reach, 0.68 * depth, -0.52 * strength))
+        r_rx = 0.48 * reach
+        r_ry = 0.68 * depth
+        rolls.append((u0 - reach * 0.92, v0 * 0.92, r_rx, r_ry, 1.0 / r_rx, 1.0 / r_ry, 2.3 * r_rx, -0.52 * strength))
+
+  _cos, _sin, _exp, _sqrt = cos, sin, exp, sqrt
+  _rolls = rolls
 
   def project(u: float, v: float, use_rolls: bool = True) -> tuple[float, float]:
     if use_rolls:
-      for u0, v0, rx, ry, turn in rolls:
-        if abs(u - u0) < 2.3 * rx:
-          a, b = (u - u0) / rx, (v - v0) / ry
-          theta = turn * exp(-1.95 * (a * a + b * b))
-          cs, sn = cos(theta), sin(theta)
-          u, v = u0 + rx * (a * cs - b * sn), v0 + ry * (a * sn + b * cs)
-    lon = u / rho
-    z = max(0.0, cos(lon))
-    q = tau * u / travel - w_slow + ph
+      for u0, v0, rx, ry, inv_rx, inv_ry, bound, turn in _rolls:
+        du = u - u0
+        if -bound < du < bound:
+          a = du * inv_rx
+          b = (v - v0) * inv_ry
+          theta = turn * _exp(-1.95 * (a * a + b * b))
+          cs, sn = _cos(theta), _sin(theta)
+          u = u0 + rx * (a * cs - b * sn)
+          v = v0 + ry * (a * sn + b * cs)
+    lon = u * inv_rho
+    z = _cos(lon)
+    if z < 0.0:
+      z = 0.0
+    q = tau * u * inv_tr - w_slow + ph
     swell = (
-        2.7 * sin(0.026 * u - w_slow + ph * 0.7)
-        + 1.15 * sin(0.061 * u - 2 * w_slow - ph)
-        + 0.78 * sin(2 * q + 0.05 * v)
-        + 0.42 * sin(0.145 * u - 3 * w_slow + ph)
+        2.7 * _sin(0.026 * u - w_slow + ph * 0.7)
+        + 1.15 * _sin(0.061 * u - 2.0 * w_slow - ph)
+        + 0.78 * _sin(2.0 * q + 0.05 * v)
+        + 0.42 * _sin(0.145 * u - 3.0 * w_slow + ph)
     )
-    width = 1.0 + 0.16 * sin(q + 0.7) + 0.13 * cos(0.044 * u - w_slow + ph) + 0.07 * sin(3 * q - 0.08 * v)
+    width = 1.0 + 0.16 * _sin(q + 0.7) + 0.13 * _cos(0.044 * u - w_slow + ph) + 0.07 * _sin(3.0 * q - 0.08 * v)
     y = height + (v * width + amplitude * swell) * (0.72 + 0.28 * z) - 0.072 * rho * (1.0 - z)
-    x = _ellipse_x_limit(y) * sin(lon)
+    val = 1.0 - y * y * inv_pr2
+    base_x = RADIUS * _sqrt(val) if val > 0.0 else 0.0
+    x = base_x * _sin(lon)
     if abs(u) > limb:
-      x = copysign(_ellipse_x_limit(y) + abs(u) - limb, u)
-    return _saturn_entrain(x, y, w_fast) if (use_rolls and i in (2, 3, 4)) else (x, y)
+      x = copysign(base_x + abs(u) - limb, u)
+    return x, y
 
-  steps = ceil((limb + 4.0) * (2.6 if detail == "full" else 0.55))
-  edge = [(-limb - 4.0) + (2.0 * limb + 8.0) * j / steps for j in range(steps + 1)]
+  steps = ceil((limb + 4.0) * (1.7 if hero else 0.45))
+  span_u = 2.0 * limb + 8.0
+  inv_steps = span_u / steps
+  edge = [(-limb - 4.0) + j * inv_steps for j in range(steps + 1)]
   strip = [project(u, -half) for u in edge] + [project(u, half) for u in reversed(edge)]
-  res = path(pts_d(strip), cut_url, 0.88 if i % 2 == 0 else 0.72)
+  strip_d = pts_d(strip)
 
-  # Layered golden-amber/cream painterly glaze weaving smoothly inside Saturn's silky belts
-  if wash_attr is not None:
-    wash_col = getattr(pal, wash_attr)
-    w_op = 0.34 if wash_attr in ("gold", "storm_rim") else 0.24
-    res += path(pts_d(strip), wash_col, w_op)
+  # Silky golden-champagne / buttercream oblate bands (warmer & softer than Jupiter)
+  res = path(strip_d, cut_url, 0.56 if i % 2 == 0 else 0.44)
+  wash_col = getattr(pal, wash_attr) if wash_attr is not None else pal.blush_bright
+  w_op = 0.46 if wash_attr in ("gold", "storm_rim") else 0.36
+  res += path(strip_d, wash_col, w_op)
 
-  if detail in ("full", "orrery"):
-    if i not in (0, 9) or detail == "orrery":
-      res += _saturn_curl_accents(project, accents, ph, half, w_slow, pal, 110 if detail == "full" else 36)
-    if i in (2, 4, 6) or (detail == "orrery" and i in (7, 8)):
-      res += _saturn_split_jet(project, travel, limb, ph, half, w_slow, pal)
+  if i not in (0, 9) or not hero:
+    res += _saturn_curl_accents(project, accents, ph, half, w_slow, pal, 68 if hero else 28)
+  if i in (2, 4, 6) or (not hero and i in (7, 8)):
+    res += _saturn_split_jet(project, travel, limb, ph, half, w_slow, pal, steps=54 if hero else 30)
   return res
 
 
@@ -238,9 +255,10 @@ def _saturn_curl_accents(project, accents, ph: float, half: float, w_slow: float
   return out
 
 
-def _saturn_split_jet(project, travel: float, limb: float, ph: float, half: float, w_slow: float, pal: ThemePalette) -> str:
+def _saturn_split_jet(project, travel: float, limb: float, ph: float, half: float, w_slow: float, pal: ThemePalette, steps: int = 54) -> str:
   out = ""
   span = ceil(limb / travel) + 3
+  half_s = steps * 0.5
   for k in range(-span, span + 1):
     c = travel * (k + (w_slow - ph) / tau + 0.26)
     if abs(c) > limb + travel:
@@ -248,21 +266,22 @@ def _saturn_split_jet(project, travel: float, limb: float, ph: float, half: floa
     swoop = 0.52 + 0.48 * sin(c * 0.019 + ph)
     width = travel * (0.30 + 0.11 * cos(c * 0.029 - w_slow + ph))
     a, b = [], []
-    for j in range(73):
-      t = j / 36.0 - 1.0
+    for j in range(steps + 1):
+      t = j / half_s - 1.0
       u = c + width * t
       v = half * (0.14 + 0.26 * sin(2.7 * t + ph - 0.026 * c + w_slow) + 0.08 * sin(5.5 * t + w_slow))
       h = (1.0 - t * t) ** 2 * half * 0.15 * (1.0 + 0.38 * sin(4 * t + c * 0.025 - w_slow))
       a.append(project(u, v - h))
       b.append(project(u, v + h))
-    out += path(pts_d(a + b[::-1]), pal.ink, 0.16 + 0.46 * swoop)
+    out += path(pts_d(a + b[::-1]), pal.ridge_dark, 0.18 + 0.38 * swoop)
   return out
 
 
 def _polar_hexagon(w_slow: float, w_fast: float, cut_url: str, pal: ThemePalette, detail: str) -> str:
   """Cassini's undulating north-polar hexagonal jet stream with swirling inner eye."""
   cy = -172.0
-  n = 144 if detail == "full" else 48
+  hero = detail in ("hero", "full")
+  n = 144 if hero else 48
   hex_base = mix(pal.cut_shadow, pal.slate_2, 0.35)
   hex_gold = mix(pal.gold, pal.peach, 0.42)
 
@@ -289,7 +308,7 @@ def _polar_hexagon(w_slow: float, w_fast: float, cut_url: str, pal: ThemePalette
       + oval(0, cy, 14.5, 4.2, pal.ink, 0.92)
   )
 
-  if detail == "full":
+  if hero:
     # Tapered shear ripples + corner vortex curls along each of the 6 hexagonal jet facets
     for k in range(6):
       c_ang = h_phase + tau * k / 6.0
@@ -365,9 +384,10 @@ def _dragon_storm_wake(cx: float, cy: float, w_fast: float, pal: ThemePalette, c
 
 def _saturn_oval_storm(w_fast: float, cut_url: str, pal: ThemePalette, ids: SvgIds, detail: str) -> str:
   """Jupiter-GRS-inspired Dragon Storm eddy with fishtail wake, 3 rolls & 7 ribbons."""
+  hero = detail in ("hero", "full")
   sx, sy = _storm_drift(w_fast)
   cx, cy = STORM_CX + sx, STORM_CY + sy
-  n = 96 if detail == "full" else 28
+  n = 96 if hero else 28
   collar = []
   outer = []
   for j in range(n):
@@ -386,8 +406,7 @@ def _saturn_oval_storm(w_fast: float, cut_url: str, pal: ThemePalette, ids: SvgI
       "</radialGradient>"
   )
   res = defs
-  if detail in ("full", "orrery"):
-    res += _dragon_storm_wake(cx, cy, w_fast, pal, cut_url)
+  res += _dragon_storm_wake(cx, cy, w_fast, pal, cut_url)
   res += path(pts_d(collar), cut_url, 0.76) + path(pts_d(outer), f"url(#{sid})", 0.96)
 
   # 3 internal eddy rolls deforming 7 staggered-lifetime tapered ribbons (8 s fast clock)
@@ -408,7 +427,7 @@ def _saturn_oval_storm(w_fast: float, cut_url: str, pal: ThemePalette, ids: SvgI
         r = rad + depth * (a * sn + b * cs)
     return cx + r * cos(t), cy + 0.45 * r * sin(t)
 
-  n_rib = 38 if detail == "full" else 16
+  n_rib = 38 if hero else 16
   ribbons = (
       (0.2, 0.08, 4.2, 25.0, 7.2, 2.5, pal.storm_shade, 0.78),
       (1.8, 0.24, 3.8, 23.0, 6.2, 2.2, pal.ridge_dark, 0.68),
@@ -433,7 +452,7 @@ def _saturn_oval_storm(w_fast: float, cut_url: str, pal: ThemePalette, ids: SvgI
     res += path(pts_d(la + lb[::-1]), col, op * env)
 
   # Crisp upper-right sunlit rim highlight crescent on the storm dome
-  if detail == "full":
+  if hero:
     hl, hr = [], []
     for j in range(21):
       u = j / 20.0
@@ -478,22 +497,23 @@ def _saturn_rings(
 ) -> str:
   if ring_scale <= 0:
     return ""
+  hero = detail in ("hero", "full")
   start, end = (0.0, pi) if front else (pi, tau)
-  steps = 92 if detail == "full" else 42
+  steps = 92 if hero else 42
   shimmer = 0.032 * sin(w_slow)
 
   parts: list[str] = []
   parts.append(strokes(_ring_arc(392, start, end, steps), pal.ink, 3, .68))
-  # C ring (Crepe ring — delicate translucent gauze with Colombo inner ripple)
-  parts.append(_ring_band(244, 260, front, pal.cut_shadow, 0.22 + shimmer, steps))
-  parts.append(_ring_band(260, 274, front, pal.chalk_dark, 0.30 + shimmer, steps))
+  # C ring (Crepe ring — delicate translucent gauze with Colombo inner gap)
+  parts.append(_ring_band(244, 258, front, pal.cut_shadow, 0.22 + shimmer, steps))
+  parts.append(_ring_band(259.5, 274, front, pal.chalk_dark, 0.30 + shimmer, steps))
   # B ring (brightest, densest multi-ringlet showcase)
   parts.append(_ring_band(275, 291, front, pal.peach, 0.62 + shimmer, steps))
-  parts.append(_ring_band(291, 308, front, pal.gold, 0.84 + shimmer, steps))
-  parts.append(_ring_band(308, 321, front, pal.storm_rim, 0.78 - shimmer, steps))
+  parts.append(_ring_band(291, 308, front, pal.gold, 0.86 + shimmer, steps))
+  parts.append(_ring_band(308, 321, front, pal.storm_rim, 0.80 - shimmer, steps))
   parts.append(_ring_band(321, 331, front, pal.peach, 0.68 - shimmer, steps))
   # Cassini Division gap: 331 .. 345 (open negative space + delicate Huygens ringlet!)
-  if detail == "full":
+  if hero:
     parts.append(strokes(_ring_arc(336.5, start, end, 68), pal.gold, 0.85, 0.32))
   # A ring (luminous outer band split by Encke & Keeler gaps)
   parts.append(_ring_band(345, 366, front, pal.chalk, 0.62 - shimmer, steps))
@@ -503,17 +523,20 @@ def _saturn_rings(
   # Subtle Keeler gap: 381.5 .. 383.5
   parts.append(_ring_band(383.5, 385.5, front, pal.cut_highlight, 0.42, steps))
 
-  if detail == "full":
-    # Fine concentric ringlet micro-structure across B & A rings
+  if hero:
+    # Fine concentric ringlet micro-structure across C, B & A rings
     ringlets = (
+        (258.5, pal.gold, 0.6, 0.24),
         (275, pal.cut_highlight, 1.2, 0.48),
         (284, pal.ridge_dark, 0.9, 0.34),
-        (297, pal.ejecta_core, 1.8, 0.56),
-        (305, pal.peach, 1.1, 0.40),
-        (315, pal.blush_bright, 1.6, 0.52),
+        (297, pal.ejecta_core, 1.8, 0.58),
+        (305, pal.peach, 1.1, 0.42),
+        (315, pal.blush_bright, 1.6, 0.54),
+        (325, pal.ridge_dark, 0.8, 0.30),
         (331, pal.storm_rim, 1.3, 0.68),
         (345, pal.cut_highlight, 1.2, 0.54),
         (356, pal.frost, 1.0, 0.36),
+        (364, pal.sun_core, 0.8, 0.32),
         (372, pal.blush_bright, 0.9, 0.44),
     )
     for rx, col, sw, op in ringlets:
@@ -945,13 +968,15 @@ class SaturnWallpaper(PlanetWallpaper):
       f_slow: float,
       palette: ThemePalette,
       *,
-      detail: str = "full",
+      detail: str = "hero",
       id_prefix: str = "",
       anim: dict | None = None,
       illumination: str = "",
       sun: Sun = Sun(-35, .55),
   ) -> str:
     ids = SvgIds(id_prefix)
+    hero = detail in ("hero", "full")
+    d_key = "hero" if hero else "orrery"
     w_slow = tau * f_slow / LOOP_FRAMES
     w_fast = tau * f_fast / FAST_FRAMES
     ball_id = ids.i("ball")
@@ -962,34 +987,45 @@ class SaturnWallpaper(PlanetWallpaper):
     defs = render_cut_grad(palette, ids)
     c_url = ids.url("cut")
 
-    globe_shadow, ring_shadow = sun.ring_shadows(RING_RY_RATIO, ring_scale, palette.ink)
-    back_ring = _saturn_rings(False, w_slow, w_fast, palette, ids, detail, ring_shadow, ring_scale=ring_scale)
-    front_ring = _saturn_rings(True, w_slow, w_fast, palette, ids, detail, ring_shadow, ring_scale=ring_scale)
+    globe_shadow, ring_shadow = sun.ring_shadows(RING_RY_RATIO, ring_scale, palette.ink, steps=240 if hero else 120)
+    back_ring = _saturn_rings(False, w_slow, w_fast, palette, ids, d_key, ring_shadow, ring_scale=ring_scale)
+    front_ring = _saturn_rings(True, w_slow, w_fast, palette, ids, d_key, ring_shadow, ring_scale=ring_scale)
 
-    # Warm umber-gold underpainting inside the dark ink silhouette so belts read silky & luminous
-    umber = mix(palette.ink, palette.ridge_dark, 0.36)
+    # Silky golden-amber champagne underpainting so Saturn reads luminous & softer than Jupiter
+    sa = radians(sun.angle)
+    fx = round(78.0 * sun.lateral * cos(sa), 1)
+    fy = round(78.0 * sun.lateral * sin(sa), 1)
+    champagne = mix(palette.gold, palette.peach, 0.46)
+    umber = mix(palette.ridge_dark, palette.ink, 0.34)
     inner = f'<clipPath id="{ball_id}"><ellipse rx="{RADIUS}" ry="{POLAR_RY:.2f}"/></clipPath><g clip-path="url(#{ball_id})">'
     inner += oval(0, 0, RADIUS + 3, f"{POLAR_RY + 3:.2f}", palette.ink)
     inner += (
-        f'<radialGradient id="{base_id}" gradientUnits="userSpaceOnUse" cx="76" cy="-76" r="245">'
-        f'<stop offset="0" stop-color="{umber}" stop-opacity="0.72"/>'
-        f'<stop offset=".68" stop-color="{palette.ink}" stop-opacity="0.88"/>'
-        f'<stop offset="1" stop-color="{palette.ink}"/>'
+        f'<radialGradient id="{base_id}" gradientUnits="userSpaceOnUse" cx="{fx}" cy="{fy}" r="256">'
+        f'<stop offset="0" stop-color="{champagne}" stop-opacity="0.88"/>'
+        f'<stop offset=".58" stop-color="{palette.ridge_dark}" stop-opacity="0.84"/>'
+        f'<stop offset="1" stop-color="{umber}"/>'
         "</radialGradient>"
         + oval(0, 0, RADIUS, f"{POLAR_RY:.2f}", f"url(#{base_id})")
     )
     inner += "".join(
-        _saturn_current(i, w_slow, w_fast, c_url, palette, detail)
+        _saturn_current(i, w_slow, w_fast, c_url, palette, d_key)
         for i in range(len(SATURN_BELTS))
     )
-    inner += _polar_hexagon(w_slow, w_fast, c_url, palette, detail)
-    inner += _saturn_oval_storm(w_fast, c_url, palette, ids, detail)
+    inner += _polar_hexagon(w_slow, w_fast, c_url, palette, d_key)
+    inner += rotating_cloud(_saturn_oval_storm(w_fast, c_url, palette, ids, d_key), w_slow, STORM_CX, STORM_CY)
+    if hero:
+      rim_op = _q(0.46 + 0.12 * sin(w_fast))
+      inner += group(
+          f"rotate({sun.angle:.2f})",
+          f'<ellipse rx="{RADIUS - 2}" ry="{POLAR_RY - 2:.2f}" fill="none" stroke="{palette.gold}" stroke-width="3.6" '
+          f'stroke-dasharray="260 1200" stroke-dashoffset="-130" stroke-linecap="round" stroke-opacity="{rim_op:.3f}"/>',
+      )
     inner += (
         f'<radialGradient id="{limb_id}" gradientUnits="userSpaceOnUse" '
-        f'cx="0" cy="0" fx="84" fy="-84" r="{RADIUS}">'
+        f'cx="0" cy="0" fx="{fx}" fy="{fy}" r="{RADIUS}">'
         f'<stop offset=".34" stop-color="{palette.ink}" stop-opacity="0"/>'
         f'<stop offset=".82" stop-color="{palette.ink}" stop-opacity=".10"/>'
-        f'<stop offset="1" stop-color="{palette.ink}" stop-opacity=".67"/>'
+        f'<stop offset="1" stop-color="{palette.ink}" stop-opacity=".62"/>'
         "</radialGradient>"
         + oval(0, 0, RADIUS, f"{POLAR_RY:.2f}", f"url(#{limb_id})")
     )

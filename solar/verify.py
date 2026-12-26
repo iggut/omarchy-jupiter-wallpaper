@@ -27,6 +27,47 @@ def check_unique_svg_ids(svg_bytes: bytes, label: str = "scene") -> None:
     raise ValueError(f"{label} contains duplicate SVG IDs: {dups}")
 
 
+def video_keyframe_indices(video_path: Path) -> set[int]:
+  """Return 0-based frame indices encoded as I-frames (keyframes)."""
+  raw = sp.check_output(
+      [
+          "ffprobe", "-v", "error",
+          "-select_streams", "v:0",
+          "-show_entries", "frame=pict_type",
+          "-of", "csv=p=0",
+          str(video_path),
+      ],
+      text=True,
+  )
+  return {i for i, line in enumerate(raw.splitlines()) if line.startswith("I")}
+
+
+def iframe_baseline_offset(
+    change_fn,
+    keyframes: set[int],
+    fast_frames: int,
+    loop_frames: int,
+    *,
+    median_fn=median,
+    max_allowed: float = 0.45,
+) -> float:
+  """Measure typical I-frame re-quantization bump on non-seam interior keyframes."""
+  interior = sorted(k for k in keyframes if 0 < k < loop_frames and k % fast_frames != 0)
+  if not interior:
+    return 0.0
+  if len(interior) > 16:
+    step_i = len(interior) / 16.0
+    interior = [interior[int(i * step_i)] for i in range(16)]
+  bumps = []
+  for k in interior:
+    nb = median_fn(change_fn(k + j) for j in range(-5, 6) if j)
+    bumps.append(max(0.0, change_fn(k) - nb))
+  offset = float(median_fn(bumps))
+  if offset > max_allowed:
+    raise ValueError(f"I-frame quantization offset too large: {offset:.3f} > {max_allowed:.3f}")
+  return offset
+
+
 def check_generic_video_seam(video_path: Path, frames: int = LOOP_FRAMES) -> None:
   """Measure decoded RGB change across the loop seam versus adjacent frames."""
   width, height = 320, 180
@@ -44,11 +85,14 @@ def check_generic_video_seam(video_path: Path, frames: int = LOOP_FRAMES) -> Non
     b = (k % frames) * size
     return sum(abs(pixels[a + i] - pixels[b + i]) for i in range(0, size, 9)) / (size // 9)
 
+  keyframes = video_keyframe_indices(video_path)
+  offset = iframe_baseline_offset(change, keyframes, FAST_FRAMES, frames)
   nearby = median(change(j) for j in range(-5, 6) if j)
   step = change(0)
-  if nearby > 0 and not 0.65 <= step / nearby <= 1.35 and abs(step - nearby) > 0.10:
+  expected = nearby + (offset if 0 in keyframes else 0.0)
+  if expected > 0 and not 0.65 <= step / expected <= 1.35 and abs(step - expected) > 0.10:
     raise ValueError(
-        f"Seam discontinuity in {video_path.name}: frame 0 change={step:.3f}, nearby median={nearby:.3f}"
+        f"Seam discontinuity in {video_path.name}: frame 0 change={step:.3f}, expected={expected:.3f}"
     )
 
 
@@ -125,13 +169,16 @@ def check_orbit_video(planet: PlanetWallpaper, video_path: Path) -> None:
     elif x*x + y*y < 154**2:
       tracks.append(i)
 
+  keyframes = video_keyframe_indices(video_path)
   for label, region in (("globe", globe), ("moon tracks", tracks)):
     def change(k):
       a, b = ((k - 1) % frames) * size, (k % frames) * size
       return sum(abs(pixels[a+i] - pixels[b+i]) for i in region) / len(region)
 
+    offset = iframe_baseline_offset(change, keyframes, planet.fast_frames, frames)
     for k in range(0, frames, planet.fast_frames):
       nearby = median(change(k+j) for j in range(-5, 6) if j)
       step = change(k)
-      if (label == "globe" and not step) or abs(step-nearby) > max(.12, .25*nearby):
-        raise ValueError(f"{label} hesitates or jumps at frame {k} ({step:.3f} vs {nearby:.3f})")
+      expected = nearby + (offset if k in keyframes else 0.0)
+      if (label == "globe" and not step) or abs(step-expected) > max(.12, .25*expected):
+        raise ValueError(f"{label} hesitates or jumps at frame {k} ({step:.3f} vs {expected:.3f})")

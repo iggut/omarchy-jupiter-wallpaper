@@ -58,7 +58,7 @@ def strokes(ds: str, c: str, w, op: float = 1, extra: str = "") -> str:
 
 
 def pts_d(pts) -> str:
-  return "M" + " ".join(f"{x:.2f},{y:.2f}" for x, y in pts) + "Z"
+  return "M" + " ".join([f"{x:.2f},{y:.2f}" for x, y in pts]) + "Z"
 
 
 def contour(knots, closed: bool = False, steps: int = 7):

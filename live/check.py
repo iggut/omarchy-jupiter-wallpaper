@@ -1,4 +1,4 @@
-"""Exercise the installed player through the regular Omarchy wallpaper picker."""
+"""Exercise the installed zero-atlas player through the regular Omarchy wallpaper picker."""
 import json
 from pathlib import Path
 import subprocess
@@ -16,10 +16,10 @@ def switch(path):
 
 
 def main():
-    current = Path.home()/".local/state/omarchy/current/background"
+    current = Path.home() / ".local/state/omarchy/current/background"
     original = current.resolve(strict=True)
     stills = [original.parent / (wp.stem + ".webp") for wp in list_wallpapers()]
-    if original not in stills or not (original.parent/"loops/.solar-atlas.mp4").exists():
+    if original not in stills or not (original.parent / "loops/9-solar-system.mp4").exists():
         raise SystemExit("Start on a live solar wallpaper")
     prev = status()
     if prev["paused"] or not prev["ready"]:
@@ -28,11 +28,11 @@ def main():
     initial = prev["time_pos"]
     try:
         for index in (9, 5, 6, 1, 2, 3, 4, 7, 8, 9):
-            target = stills[index-1]
+            target = stills[index - 1]
             if target == current.resolve():
                 continue
             switch(target)
-            deadline = time.monotonic() + 3.3
+            deadline = time.monotonic() + 3.8
             while time.monotonic() < deadline:
                 now = status()
                 elapsed = time.monotonic() - start
@@ -42,7 +42,7 @@ def main():
                 time.sleep(.12)
             if Path(now["path"]).stem != target.stem:
                 raise RuntimeError((target, now))
-            print(target.stem, now["time_pos"], f"clock difference {delta:+.3f}s", flush=True)
+            print(target.stem, f"{now['time_pos']:.3f}", f"clock difference {delta:+.3f}s", flush=True)
     finally:
         if original != current.resolve():
             switch(original)

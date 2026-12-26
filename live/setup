@@ -66,22 +66,15 @@ fi
 if [[ $mode == build ]]; then
   theme=$(python -c 'from solar.theme import load_theme; print(load_theme().slug)')
   loops="$config/omarchy/backgrounds/$theme/loops"
-  python live/atlas.py "$loops" "${2:-/dev/dri/renderD128}"
+  python live/portraits.py "$loops" "${2:-/dev/dri/renderD128}"
 else
   theme=catppuccin
   loops="$config/omarchy/backgrounds/$theme/loops"
   fetch catppuccin-4k.tar
-  if [[ $mode == install ]]; then
-    fetch catppuccin-live.mp4
-    ffmpeg -v error -xerror -hwaccel vaapi -hwaccel_output_format vaapi \
-      -i "$cache/catppuccin-live.mp4" -frames:v 4 -f null - ||
-      fail 'Cannot decode the live HEVC video with VA-API. Try the wallpapers command.'
-  fi
   tar -xf "$cache/catppuccin-4k.tar" -C "$tmp"
   python -m solar install all --theme catppuccin --src-dir "$tmp/catppuccin"
-  if [[ $mode == install ]]; then
-    install -m644 "$cache/catppuccin-live.mp4" "$loops/.solar-atlas.new"
-    mv "$loops/.solar-atlas.new" "$loops/.solar-atlas.mp4"
+  if [[ $mode == install && ! -d "$loops/.solar-portraits" ]]; then
+    python live/portraits.py "$loops" "${2:-/dev/dri/renderD128}" || true
   fi
 fi
 if [[ $mode != wallpapers ]]; then

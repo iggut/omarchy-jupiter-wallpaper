@@ -1,7 +1,8 @@
-"""SVG rasterization, 4K H.264 loop/intro encoding, lossless WebP, and preview sheets."""
+"""SVG rasterization, 4K H.264/HEVC loop & intro encoding, lossless WebP, and preview sheets."""
 
 from __future__ import annotations
 
+import collections
 import concurrent.futures as cf
 import os
 import shutil
@@ -10,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .base import FPS, INTRO_FPS, INTRO_FRAMES, LOOP_FRAMES
+from .raster import crop_svg_viewport, rasterize_svg_png, render_svg_raw_bgr0
 
 if TYPE_CHECKING:
   from .base import PlanetWallpaper
@@ -23,11 +25,31 @@ _VAAPI_VF = (
     "hwupload"
 )
 _VAAPI_CACHE: dict[str | None, str | None] = {}
+_VAAPI_HEVC_CACHE: dict[str | None, str | None] = {}
+
+# Solo loop supersampled medallion crop: 640x640 SVG units -> 1280x1280 in 4K at (1280, 440)
+_SOLO_LOOP_CROP = (640, 220, 640, 640)
+_SOLO_LOOP_RENDER = 1600
+_SOLO_LOOP_SIZE = 1280
+_SOLO_LOOP_PAD = (1280, 440)
+
+# Solo intro crop: 800x800 SVG units (safe against spring() 1.18x overshoot) -> 1600x1600 at (1120, 280)
+_SOLO_INTRO_CROP = (560, 140, 800, 800)
+_SOLO_INTRO_RENDER = 1600
+_SOLO_INTRO_PAD = (1120, 280)
+
+# ProcessPoolExecutor per-worker state
+_WORKER_WP: PlanetWallpaper | None = None
+_WORKER_PAL: ThemePalette | None = None
+_WORKER_MODE: str = "loop"
+_WORKER_CROP: tuple[int, int, int, int] | None = None
+_WORKER_SIZE: tuple[int, int] = (3840, 2160)
 
 
 def clear_encoder_cache() -> None:
   """Clear cached VA-API device probe results."""
   _VAAPI_CACHE.clear()
+  _VAAPI_HEVC_CACHE.clear()
 
 
 def detect_vaapi_device(device: str | None = None) -> str | None:
@@ -66,6 +88,45 @@ def detect_vaapi_device(device: str | None = None) -> str | None:
       return found
 
   _VAAPI_CACHE[requested] = None
+  return None
+
+
+def detect_vaapi_hevc_device(device: str | None = None) -> str | None:
+  """Probe ``/dev/dri/renderD*`` for a working 1600x1600 HEVC VA-API encoder device."""
+  requested = device or os.environ.get("OMARCHY_SOLAR_VAAPI_DEVICE") or None
+  if requested in _VAAPI_HEVC_CACHE:
+    return _VAAPI_HEVC_CACHE[requested]
+
+  if shutil.which("ffmpeg") is None:
+    _VAAPI_HEVC_CACHE[requested] = None
+    return None
+
+  candidates = [Path(requested)] if requested else sorted(Path("/dev/dri").glob("renderD*"))
+  for cand in candidates:
+    if not cand.exists():
+      continue
+    probe_cmd = [
+        "ffmpeg", "-hide_banner", "-loglevel", "error",
+        "-vaapi_device", str(cand),
+        "-f", "lavfi", "-i", "color=c=black:s=1600x1600:r=24:d=0.1",
+        "-frames:v", "1",
+        "-vf", _VAAPI_VF,
+        "-c:v", "hevc_vaapi", "-qp", "12",
+        "-g", "2", "-bf", "0",
+        "-colorspace", "smpte170m", "-color_primaries", "smpte170m",
+        "-color_trc", "smpte170m", "-color_range", "tv",
+        "-f", "null", "-",
+    ]
+    try:
+      proc = sp.run(probe_cmd, capture_output=True, timeout=15, check=False)
+    except (OSError, sp.TimeoutExpired):
+      continue
+    if proc.returncode == 0:
+      found = str(cand)
+      _VAAPI_HEVC_CACHE[requested] = found
+      return found
+
+  _VAAPI_HEVC_CACHE[requested] = None
   return None
 
 
@@ -118,7 +179,7 @@ def _build_encode_cmd(
       "ffmpeg", "-loglevel", "error", "-y",
       "-framerate", str(fps), "-f", "image2pipe", "-c:v", "png", "-i", "-",
       "-vf", "scale=out_color_matrix=smpte170m:out_range=tv,format=yuv420p",
-      "-c:v", "libx264", "-threads", "10", "-preset", "fast", "-qp", "5",
+      "-c:v", "libx264", "-threads", "10", "-preset", "fast", "-crf", "12",
       "-profile:v", "high", "-level:v", "6.0",
       "-g", str(gop), "-bf", "0", "-sc_threshold", "0",
       "-colorspace", "smpte170m", "-color_primaries", "smpte170m",
@@ -129,22 +190,194 @@ def _build_encode_cmd(
   ]
 
 
-def _encode_png_stream(
+def _color_args(encoder: str) -> list[str]:
+  args = [
+      "-colorspace", "smpte170m", "-color_primaries", "smpte170m",
+      "-color_trc", "smpte170m", "-color_range", "tv",
+  ]
+  if encoder != "vaapi":
+    args.extend(["-x264-params", "colorprim=smpte170m:transfer=smpte170m:colormatrix=smpte170m"])
+  return args
+
+
+def _void_hex_color(palette: ThemePalette) -> str:
+  raw = palette.void.lstrip("#")
+  if len(raw) == 6:
+    return f"0x{raw}"
+  return "0x000000"
+
+
+def _build_raw_loop_cmd(
+    *,
+    in_w: int,
+    in_h: int,
+    fps: int,
+    gop: int,
+    out_path: Path,
+    encoder: str,
+    vaapi_device: str | None,
+    portrait_path: Path | None = None,
+    portrait_hevc_dev: str | None = None,
+    solo_pad: tuple[int, int] | None = None,
+    solo_scale: int | None = None,
+    void_color: str = "0x000000",
+) -> list[str]:
+  cmd = ["ffmpeg", "-loglevel", "error", "-y"]
+  if encoder == "vaapi":
+    assert vaapi_device is not None
+    cmd.extend(["-vaapi_device", vaapi_device])
+  elif portrait_path is not None and portrait_hevc_dev is not None:
+    cmd.extend(["-vaapi_device", portrait_hevc_dev])
+
+  cmd.extend([
+      "-f", "rawvideo", "-pix_fmt", "bgr0", "-s", f"{in_w}x{in_h}", "-r", str(fps), "-i", "-",
+  ])
+
+  # Build main RGB->4K transform (pad strictly in RGB space BEFORE YUV matrix conversion).
+  main_rgb_steps: list[str] = []
+  if solo_scale is not None:
+    main_rgb_steps.append(f"scale={solo_scale}:{solo_scale}:flags=lanczos")
+  if solo_pad is not None:
+    px, py = solo_pad
+    main_rgb_steps.append(f"pad=3840:2160:{px}:{py}:color={void_color}")
+  main_rgb = ",".join(main_rgb_steps)
+
+  main_fmt = _VAAPI_VF if encoder == "vaapi" else "scale=out_color_matrix=smpte170m:out_range=tv,format=yuv420p"
+  main_vf = f"{main_rgb},{main_fmt}" if main_rgb else main_fmt
+
+  if portrait_path is not None:
+    use_hevc = portrait_hevc_dev is not None and (encoder == "vaapi" or vaapi_device is None)
+    p_fmt = _VAAPI_VF if use_hevc else "scale=out_color_matrix=smpte170m:out_range=tv,format=yuv420p"
+    fc = f"[0:v]split=2[p_in][m_in];[p_in]{p_fmt}[p_out];[m_in]{main_vf}[m_out]"
+    cmd.extend(["-filter_complex", fc])
+
+    # Main 4K H.264 output
+    cmd.extend(["-map", "[m_out]"])
+    if encoder == "vaapi":
+      cmd.extend(["-c:v", "h264_vaapi", "-qp", "12", "-profile:v", "high", "-g", str(gop), "-bf", "0"])
+    else:
+      cmd.extend([
+          "-c:v", "libx264", "-threads", "10", "-preset", "fast", "-crf", "12",
+          "-profile:v", "high", "-level:v", "6.0", "-g", str(gop), "-bf", "0", "-sc_threshold", "0",
+      ])
+    cmd.extend(_color_args(encoder))
+    cmd.extend(["-movflags", "+faststart+write_colr", str(out_path)])
+
+    # Compact 1600x1600 portrait output (HEVC VA-API when available, else x264)
+    cmd.extend(["-map", "[p_out]"])
+    if use_hevc:
+      cmd.extend(["-c:v", "hevc_vaapi", "-qp", "12", "-g", str(gop), "-bf", "0"])
+      cmd.extend(_color_args("vaapi"))
+    else:
+      cmd.extend([
+          "-c:v", "libx264", "-threads", "6", "-preset", "fast", "-crf", "12",
+          "-profile:v", "high", "-g", str(gop), "-bf", "0", "-sc_threshold", "0",
+      ])
+      cmd.extend(_color_args("x264"))
+    cmd.extend(["-movflags", "+faststart+write_colr", str(portrait_path)])
+    return cmd
+
+  cmd.extend(["-vf", main_vf])
+  if encoder == "vaapi":
+    cmd.extend(["-c:v", "h264_vaapi", "-qp", "12", "-profile:v", "high", "-g", str(gop), "-bf", "0"])
+  else:
+    cmd.extend([
+        "-c:v", "libx264", "-threads", "10", "-preset", "fast", "-crf", "12",
+        "-profile:v", "high", "-level:v", "6.0", "-g", str(gop), "-bf", "0", "-sc_threshold", "0",
+    ])
+  cmd.extend(_color_args(encoder))
+  cmd.extend(["-movflags", "+faststart+write_colr", str(out_path)])
+  return cmd
+
+
+def _worker_init(
+    slug: str,
+    palette: ThemePalette,
+    mode: str,
+    crop: tuple[int, int, int, int] | None,
+    out_w: int,
+    out_h: int,
+) -> None:
+  global _WORKER_WP, _WORKER_PAL, _WORKER_MODE, _WORKER_CROP, _WORKER_SIZE
+  from .catalog import get_wallpaper
+
+  _WORKER_WP = get_wallpaper(slug)
+  _WORKER_PAL = palette
+  _WORKER_MODE = mode
+  _WORKER_CROP = crop
+  _WORKER_SIZE = (out_w, out_h)
+
+
+def _render_frame_bytes(
+    wp: PlanetWallpaper,
+    pal: ThemePalette,
+    idx: int,
+    mode: str,
+    crop: tuple[int, int, int, int] | None,
+    out_w: int,
+    out_h: int,
+) -> bytes:
+  svg = wp.intro_frame(idx, pal) if mode == "intro" else wp.scene(idx, pal)
+  if crop is not None:
+    x, y, vw, vh = crop
+    svg = crop_svg_viewport(svg, x, y, vw, vh, out_w, out_h)
+  return render_svg_raw_bgr0(svg, out_w, out_h)
+
+
+def _render_frame_worker(idx: int) -> bytes:
+  assert _WORKER_WP is not None and _WORKER_PAL is not None
+  return _render_frame_bytes(
+      _WORKER_WP,
+      _WORKER_PAL,
+      idx,
+      _WORKER_MODE,
+      _WORKER_CROP,
+      _WORKER_SIZE[0],
+      _WORKER_SIZE[1],
+  )
+
+
+def _encode_raw_stream(
     *,
     cmd: list[str],
-    render_fn,
+    wallpaper: PlanetWallpaper,
+    palette: ThemePalette,
+    mode: str,
+    crop: tuple[int, int, int, int] | None,
+    out_w: int,
+    out_h: int,
     frames: int,
     workers: int,
-    tmp: Path,
-    out_mp4: Path,
-) -> Path:
+    outputs: list[tuple[Path, Path]],
+) -> None:
+  """Render frames in parallel with a bounded sliding window and pipe raw bgr0 to FFmpeg."""
   broken_pipe = False
+  max_workers = max(1, workers)
   try:
-    with cf.ThreadPoolExecutor(workers) as pool, sp.Popen(cmd, stdin=sp.PIPE) as enc:
+    with sp.Popen(cmd, stdin=sp.PIPE) as enc:
       assert enc.stdin is not None
       try:
-        for png in pool.map(render_fn, range(frames)):
-          enc.stdin.write(png)
+        if frames <= 4 or max_workers == 1:
+          for i in range(frames):
+            enc.stdin.write(_render_frame_bytes(wallpaper, palette, i, mode, crop, out_w, out_h))
+        else:
+          in_flight = max(2, max_workers * 2)
+          with cf.ProcessPoolExecutor(
+              max_workers=max_workers,
+              initializer=_worker_init,
+              initargs=(wallpaper.slug, palette, mode, crop, out_w, out_h),
+          ) as pool:
+            pending: collections.deque[cf.Future[bytes]] = collections.deque()
+            next_idx = 0
+            while next_idx < frames and len(pending) < in_flight:
+              pending.append(pool.submit(_render_frame_worker, next_idx))
+              next_idx += 1
+            while pending:
+              data = pending.popleft().result()
+              if next_idx < frames:
+                pending.append(pool.submit(_render_frame_worker, next_idx))
+                next_idx += 1
+              enc.stdin.write(data)
       except BrokenPipeError:
         broken_pipe = True
       finally:
@@ -153,19 +386,18 @@ def _encode_png_stream(
         except BrokenPipeError:
           broken_pipe = True
     if broken_pipe or enc.returncode != 0:
-      raise RuntimeError(f"ffmpeg failed encoding {out_mp4} (rc={enc.returncode})")
-    tmp.replace(out_mp4)
-    return out_mp4
+      names = ", ".join(str(final) for _, final in outputs)
+      raise RuntimeError(f"ffmpeg failed encoding {names} (rc={enc.returncode})")
+    for tmp, final in outputs:
+      tmp.replace(final)
   except BaseException:
-    tmp.unlink(missing_ok=True)
+    for tmp, _ in outputs:
+      tmp.unlink(missing_ok=True)
     raise
 
 
 def rasterize_svg(svg_bytes: bytes, width: int | None = None) -> bytes:
-  cmd = ["rsvg-convert"]
-  if width is not None:
-    cmd.extend(["-w", str(width)])
-  return sp.check_output(cmd, input=svg_bytes)
+  return rasterize_svg_png(svg_bytes, width=width)
 
 
 def build_still_only_webp(
@@ -216,30 +448,56 @@ def build_loop_mp4(
     frames: int | None = None,
     encoder: str = "x264",
     vaapi_device: str | None = None,
+    portrait_out: Path | None = None,
+    gop: int = 48,
 ) -> Path:
   resolved_enc, resolved_dev = resolve_encoder(encoder, vaapi_device=vaapi_device)
   total_frames = wallpaper.loop_frames if frames is None else frames
   out_mp4.parent.mkdir(parents=True, exist_ok=True)
-  tmp = out_mp4.with_suffix(".tmp.mp4")
+  tmp_main = out_mp4.with_suffix(".tmp.mp4")
+  outputs: list[tuple[Path, Path]] = [(tmp_main, out_mp4)]
 
-  def render(i: int) -> bytes:
-    return rasterize_svg(wallpaper.scene(i, palette))
+  is_solo = wallpaper.slug != "solar-system"
+  crop = _SOLO_LOOP_CROP if is_solo else None
+  in_w, in_h = (_SOLO_LOOP_RENDER, _SOLO_LOOP_RENDER) if is_solo else (3840, 2160)
+  solo_scale = _SOLO_LOOP_SIZE if is_solo else None
+  solo_pad = _SOLO_LOOP_PAD if is_solo else None
 
-  cmd = _build_encode_cmd(
+  tmp_portrait: Path | None = None
+  portrait_hevc_dev: str | None = None
+  if is_solo and portrait_out is not None:
+    portrait_out.parent.mkdir(parents=True, exist_ok=True)
+    tmp_portrait = portrait_out.with_suffix(".tmp.mp4")
+    outputs.append((tmp_portrait, portrait_out))
+    portrait_hevc_dev = detect_vaapi_hevc_device(resolved_dev or vaapi_device) if resolved_enc == "vaapi" else None
+
+  cmd = _build_raw_loop_cmd(
+      in_w=in_w,
+      in_h=in_h,
       fps=FPS,
-      gop=total_frames,
-      out_path=tmp,
+      gop=gop,
+      out_path=tmp_main,
       encoder=resolved_enc,
       vaapi_device=resolved_dev,
+      portrait_path=tmp_portrait,
+      portrait_hevc_dev=portrait_hevc_dev,
+      solo_pad=solo_pad,
+      solo_scale=solo_scale,
+      void_color=_void_hex_color(palette),
   )
-  return _encode_png_stream(
+  _encode_raw_stream(
       cmd=cmd,
-      render_fn=render,
+      wallpaper=wallpaper,
+      palette=palette,
+      mode="loop",
+      crop=crop,
+      out_w=in_w,
+      out_h=in_h,
       frames=total_frames,
       workers=workers,
-      tmp=tmp,
-      out_mp4=out_mp4,
+      outputs=outputs,
   )
+  return out_mp4
 
 
 def build_intro_mp4(
@@ -251,29 +509,42 @@ def build_intro_mp4(
     frames: int = INTRO_FRAMES,
     encoder: str = "x264",
     vaapi_device: str | None = None,
+    gop: int = 30,
 ) -> Path:
   resolved_enc, resolved_dev = resolve_encoder(encoder, vaapi_device=vaapi_device)
   out_mp4.parent.mkdir(parents=True, exist_ok=True)
   tmp = out_mp4.with_suffix(".tmp.mp4")
 
-  def render(k: int) -> bytes:
-    return rasterize_svg(wallpaper.intro_frame(k, palette))
+  is_solo = wallpaper.slug != "solar-system"
+  crop = _SOLO_INTRO_CROP if is_solo else None
+  in_w, in_h = (_SOLO_INTRO_RENDER, _SOLO_INTRO_RENDER) if is_solo else (3840, 2160)
+  solo_pad = _SOLO_INTRO_PAD if is_solo else None
 
-  cmd = _build_encode_cmd(
+  cmd = _build_raw_loop_cmd(
+      in_w=in_w,
+      in_h=in_h,
       fps=INTRO_FPS,
-      gop=240,
+      gop=gop,
       out_path=tmp,
       encoder=resolved_enc,
       vaapi_device=resolved_dev,
+      solo_pad=solo_pad,
+      solo_scale=None,
+      void_color=_void_hex_color(palette),
   )
-  return _encode_png_stream(
+  _encode_raw_stream(
       cmd=cmd,
-      render_fn=render,
+      wallpaper=wallpaper,
+      palette=palette,
+      mode="intro",
+      crop=crop,
+      out_w=in_w,
+      out_h=in_h,
       frames=frames,
       workers=workers,
-      tmp=tmp,
-      out_mp4=out_mp4,
+      outputs=[(tmp, out_mp4)],
   )
+  return out_mp4
 
 
 def build_preview_png(

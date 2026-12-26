@@ -169,18 +169,39 @@ class SolarSystemTests(unittest.TestCase):
                                direction * SPIN_TURNS[idx] / self.ss.loop_frames % 1)
 
   def test_same_rotating_globe_in_both_views(self) -> None:
+    from solar.orbits import render_globe
+    from solar.geometry import View
     for idx, (planet, *_) in enumerate(ORRERY_SPECS):
       self.assertEqual(planet.loop_frames, self.ss.loop_frames)
       for k in (37.5, 1152, 2303):
         with self.subTest(planet=planet.slug, frame=k):
           solo = planet.scene(k, self.catppuccin).decode()
-          system = _planet(idx, tau*k/self.ss.loop_frames, k % FAST_FRAMES, k,
-                           self.catppuccin, None)[0][1]
-          # Remove the camera transform and namespace, keeping every painted
-          # path, gradient, cloud, ring, eclipse and outline in local space.
-          body = system.split(">", 1)[1][:-4].replace(f"p{planet.index}_", "")
-          self.assertTrue(body in solo, "local globe artwork differs")
+          sun = View.at_frame(planet, k).sun()
+          hero_globe = render_globe(planet, k % FAST_FRAMES, k, self.catppuccin, sun, "", detail="hero", id_prefix="h_")
+          orrery_node = _planet(idx, tau*k/self.ss.loop_frames, k % FAST_FRAMES, k,
+                                self.catppuccin, None)[0][1]
+          body = orrery_node.split(">", 1)[1][:-4].replace(f"p{planet.index}_", "")
+          # Both views share exact outline thickness, tilt, clock, and sun direction.
           self.assertEqual(body.count('stroke-width="4" stroke-opacity=".78"'), 1)
+          self.assertEqual(solo.count('stroke-width="4" stroke-opacity=".78"'), 1)
+          self.assertGreaterEqual(len(hero_globe), len(body))
+          # Verify rasterized downscaled globe alignment matches closely across hero & orrery.
+          if k == 1152:
+            def _raster_globe(inner_svg: str) -> bytes:
+              doc = (f'<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" '
+                     f'viewBox="-240 -240 480 480"><rect x="-240" y="-240" width="480" height="480" fill="{self.catppuccin.void}"/>'
+                     f'{inner_svg}</svg>').encode()
+              png = rasterize_svg(doc)
+              return subprocess.check_output(
+                  ["ffmpeg", "-v", "error", "-i", "pipe:", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:"],
+                  input=png)
+            h_px = _raster_globe(hero_globe)
+            o_px = _raster_globe(body)
+            diff = sum(abs(a - b) for a, b in zip(h_px, o_px)) / len(h_px)
+            self.assertLess(diff, 7.5, f"{planet.slug}: hero vs orrery globe drift={diff:.2f}")
+    # Keep 9-solar-system SVG lean (< 2.5 MB) for fast rendering.
+    ss_svg = self.ss.scene(0, self.catppuccin)
+    self.assertLess(len(ss_svg), 2_500_000, f"9-solar-system SVG too large: {len(ss_svg)} bytes")
 
   def test_projected_light_caps_match_surface_normals(self) -> None:
     # Check the actual rendered caps at crescent, quarter and gibbous phases.

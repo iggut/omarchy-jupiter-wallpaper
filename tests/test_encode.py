@@ -5,6 +5,7 @@ import subprocess as sp
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from solar.catalog import get_wallpaper
 from solar.encode import (
@@ -14,6 +15,8 @@ from solar.encode import (
     detect_vaapi_device,
     resolve_encoder,
 )
+from solar.install import install_wallpapers
+from solar.raster import has_native_rsvg, rasterize_svg_png, render_svg_raw_bgr0
 from solar.theme import load_theme
 
 
@@ -90,6 +93,108 @@ class EncodeTests(unittest.TestCase):
       self.assertEqual(stream["color_space"], "smpte170m")
       self.assertEqual(stream["color_transfer"], "smpte170m")
       self.assertEqual(stream["color_primaries"], "smpte170m")
+
+  def test_native_raster_parity_against_rsvg_convert(self) -> None:
+    if not has_native_rsvg():
+      self.skipTest("In-process librsvg/Cairo unavailable on this host")
+    wp = get_wallpaper("1-mercury")
+    pal = load_theme("catppuccin")
+    svg = wp.scene(0, pal)
+
+    png_native = rasterize_svg_png(svg, width=640)
+    self.assertTrue(png_native.startswith(b"\x89PNG\r\n\x1a\n"))
+    raw_bgr0 = render_svg_raw_bgr0(svg, 640, 360)
+    self.assertEqual(len(raw_bgr0), 640 * 360 * 4)
+
+    png_cli = sp.check_output(["rsvg-convert", "-w", "640", "-h", "360"], input=svg)
+    ref_bgr0 = sp.check_output(
+        [
+            "ffmpeg", "-v", "error",
+            "-f", "image2pipe", "-c:v", "png", "-i", "-",
+            "-f", "rawvideo", "-pix_fmt", "bgr0", "-",
+        ],
+        input=png_cli,
+    )
+    self.assertEqual(len(raw_bgr0), len(ref_bgr0))
+    # Sample every 16th pixel across RGB channels for fast parity check.
+    total = 0
+    count = 0
+    for i in range(0, len(raw_bgr0), 64):
+      total += abs(raw_bgr0[i] - ref_bgr0[i]) + abs(raw_bgr0[i + 1] - ref_bgr0[i + 1]) + abs(raw_bgr0[i + 2] - ref_bgr0[i + 2])
+      count += 3
+    mean_diff = total / count
+    self.assertLess(mean_diff, 1.5, f"Mean RGB diff vs rsvg-convert too high: {mean_diff:.3f}")
+
+  def test_dual_output_crop_pad_zero_seam(self) -> None:
+    wp = get_wallpaper("1-mercury")
+    pal = load_theme("catppuccin")
+    encoder, dev = resolve_encoder("auto")
+    with tempfile.TemporaryDirectory() as tmp:
+      out_mp4 = Path(tmp) / "1-mercury.mp4"
+      portrait_mp4 = Path(tmp) / ".solar-portraits" / "1-mercury.mp4"
+      build_loop_mp4(
+          wp, pal, out_mp4,
+          workers=1, frames=2, encoder=encoder, vaapi_device=dev,
+          portrait_out=portrait_mp4, gop=24,
+      )
+      for path_p, exp_w, exp_h in ((out_mp4, 3840, 2160), (portrait_mp4, 1600, 1600)):
+        self.assertTrue(path_p.is_file())
+        raw = sp.check_output(
+            [
+                "ffprobe", "-v", "error", "-select_streams", "v:0",
+                "-show_entries", "stream=width,height,color_range,color_space,color_transfer,color_primaries",
+                "-of", "json", str(path_p),
+            ],
+            text=True,
+        )
+        stream = json.loads(raw)["streams"][0]
+        self.assertEqual((stream["width"], stream["height"]), (exp_w, exp_h))
+        self.assertEqual(stream["color_range"], "tv")
+        self.assertEqual(stream["color_space"], "smpte170m")
+
+      # Check void pixel match across the x=1280 crop-pad seam at y=1080.
+      row = sp.check_output(
+          [
+              "ffmpeg", "-v", "error", "-i", str(out_mp4),
+              "-frames:v", "1", "-vf", "crop=40:2:1260:1080",
+              "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+          ]
+      )
+      outer = row[:3]
+      inner = row[39 * 3:40 * 3]
+      diff = max(abs(a - b) for a, b in zip(outer, inner))
+      self.assertLessEqual(diff, 1, f"Visible seam at x=1280 pad edge: outer={tuple(outer)} inner={tuple(inner)}")
+
+  def test_install_copies_portrait_when_present(self) -> None:
+    pal = load_theme("catppuccin")
+    wp = get_wallpaper("1-mercury")
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / "src"
+      dst = Path(tmp) / "dst"
+      (src / "loops" / ".solar-portraits").mkdir(parents=True)
+      (src / "1-mercury.webp").write_bytes(b"RIFFfake")
+      (src / "loops" / "1-mercury.mp4").write_bytes(b"loopdata")
+      (src / "loops" / ".solar-portraits" / "1-mercury.mp4").write_bytes(b"portraitdata")
+      with mock.patch("solar.install.shutil.which", return_value=None):
+        install_wallpapers([wp], pal, src, dest_root=dst, write_hash=False, refresh_cache=False)
+      self.assertEqual((dst / "loops" / ".solar-portraits" / "1-mercury.mp4").read_bytes(), b"portraitdata")
+
+  def test_iframe_baseline_offset_calibration(self) -> None:
+    from solar.verify import iframe_baseline_offset
+
+    # Single-keyframe archival stream keeps offset strictly 0.0.
+    self.assertEqual(iframe_baseline_offset(lambda k: 1.0, {0}, 192, 2304), 0.0)
+
+    # Periodic interior keyframes calibrate the exact quantization bump.
+    kfs = set(range(0, 2304, 48))
+    bump = 0.14
+    fn = lambda k: 0.50 + (bump if k % 48 == 0 else 0.0)
+    self.assertAlmostEqual(iframe_baseline_offset(fn, kfs, 192, 2304), bump, places=6)
+
+    # Excessive I-frame quantization jump is rejected.
+    fn_bad = lambda k: 0.50 + (0.80 if k % 48 == 0 else 0.0)
+    with self.assertRaises(ValueError):
+      iframe_baseline_offset(fn_bad, kfs, 192, 2304, max_allowed=0.45)
 
 
 if __name__ == "__main__":

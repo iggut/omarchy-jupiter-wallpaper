@@ -17,7 +17,7 @@ Each wallpaper renders a **3840 × 2160** lossless WebP still, a seamless **24 f
 
 ### Install the ready-made Catppuccin collection
 
-Select **Catppuccin** in Omarchy. Run these commands as your desktop user. The live camera requires **OWE 0.2.20** and VA-API decoding for **6400 × 3840 HEVC**. Check your version with `owe --version`.
+Select **Catppuccin** in Omarchy. Run these commands as your desktop user. The live camera requires **OWE 0.2.20** and VA-API decoding for **3840 × 2160 H.264** (plus optional **1600 × 1600 HEVC** portraits). Check your version with `owe --version`.
 
 ```bash
 sudo pacman -S --needed base-devel git meson ninja python librsvg ffmpeg curl
@@ -38,7 +38,7 @@ See the [live camera guide](live/README.md) for GPU checks, custom themes, upgra
 
 ### Render your own theme
 
-From the repository directory, use Python 3.12 or later, `rsvg-convert` (Arch package `librsvg`) and FFmpeg.
+From the repository directory, use Python 3.12 or later, `librsvg` (in-process via `ctypes` with `rsvg-convert` fallback) and FFmpeg.
 
 ```bash
 # Render and activate the Solar System in your current theme.
@@ -51,7 +51,7 @@ Use a target from the collection table to build another wallpaper, or use `all` 
 
 Builds default to `${XDG_CACHE_HOME:-~/.cache}/omarchy/solar-wallpapers/<theme>/`. Each full build contains a lossless WebP still, `loops/<target>.mp4`, and `intros/<target>.mp4`. Installation copies these into `${XDG_CONFIG_HOME:-~/.config}/omarchy/backgrounds/<theme>/`. Set a custom build path with `--out-dir` and pass the same path to install with `--src-dir`.
 
-For live transitions in your current theme, build and install `all`, then run `./live/setup build`. This step requires a VA-API HEVC encoder.
+For live transitions in your current theme, build and install `all` (which also emits compact `1600×1600` `.solar-portraits/` streams in a single pass unless `--no-portraits` is passed), then run `./live/setup build`.
 
 The default encoder is `libx264`. Use `--encoder auto` to try VA-API H.264 on supported hardware with a fallback to `libx264`.
 

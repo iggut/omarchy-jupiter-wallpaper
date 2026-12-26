@@ -114,11 +114,19 @@ class SurfaceMap:
 
 
 def limb_shading_svg(radius: float, palette: ThemePalette, ids: SvgIds, name: str = "limb", max_op: float = 0.67,
-                     *, centered: bool = False) -> str:
-  """Standard evening-limb falloff shaded slightly heavier away from upper-right sunlight."""
+                     *, centered: bool = False, sun=None) -> str:
+  """Standard evening-limb falloff subtly oriented toward live sunlight."""
   d = palette.ink
-  fx = 0 if centered else round(radius * 84 / 222)
-  fy = 0 if centered else round(-radius * 90 / 222)
+  if centered:
+    fx = fy = 0
+  elif sun is not None:
+    ang = radians(sun.angle)
+    reach = radius * 0.38 * sun.lateral
+    fx = round(reach * cos(ang))
+    fy = round(reach * sin(ang))
+  else:
+    fx = round(radius * 84 / 222)
+    fy = round(-radius * 90 / 222)
   return (
       f'<radialGradient id="{ids.i(name)}" gradientUnits="userSpaceOnUse" '
       f'cx="0" cy="0" fx="{fx}" fy="{fy}" r="{radius}">'
@@ -337,6 +345,7 @@ class SphereSurface:
       ink: str = "#181826",
       ejecta_core: str = "#fff5e9",
       axial_pitch_deg: float = 0.0,
+      sun_dir: tuple[float, float] | None = None,
   ) -> None:
     self.lon_offset = lon_offset_rad
     self.cl, self.sl = cos(lon_offset_rad), sin(lon_offset_rad)
@@ -345,6 +354,11 @@ class SphereSurface:
     self.ejecta_core = ejecta_core
     pitch = radians(axial_pitch_deg)
     self.cp, self.sp = cos(pitch), sin(pitch)
+    if sun_dir is not None:
+      mag = hypot(sun_dir[0], sun_dir[1]) or 1.0
+      self.sun_sx, self.sun_sy = sun_dir[0] / mag, sun_dir[1] / mag
+    else:
+      self.sun_sx, self.sun_sy = self._SUN_SX, self._SUN_SY
     self.ink: list[str] = []
 
   @staticmethod
@@ -587,8 +601,8 @@ class SphereSurface:
         dx, dy = b[0] - a[0], b[1] - a[1]
         sz = hypot(dx, dy) or 1.0
         nx, ny = -dy / sz, dx / sz
-        # Orient highlight toward upper-right sunlight
-        if nx * self._SUN_SX + ny * self._SUN_SY < 0:
+        # Orient highlight toward sunlight
+        if nx * self.sun_sx + ny * self.sun_sy < 0:
           nx, ny = -nx, -ny
         t = j / n
         z_fade = max(0.0, min(1.0, seg[j][2] * 2.8 + 0.18))
@@ -647,12 +661,12 @@ class SphereSurface:
     self._emit_ring_patch(ring, color, opacity)
 
   def _sun_screen_angle_on_cap(self, lon_deg: float, lat_deg: float) -> tuple[float, float]:
-    """Return tangent-plane angle facing screen upper-right sunlight + screen-space offset scale."""
+    """Return tangent-plane angle facing screen sunlight + screen-space offset scale."""
     center, east, north = self._tangent_basis(lon_deg, lat_deg)
     re = self._rot_vec(*east)
     rn = self._rot_vec(*north)
-    dot_e = re[0] * self._SUN_SX + re[1] * self._SUN_SY
-    dot_n = rn[0] * self._SUN_SX + rn[1] * self._SUN_SY
+    dot_e = re[0] * self.sun_sx + re[1] * self.sun_sy
+    dot_n = rn[0] * self.sun_sx + rn[1] * self.sun_sy
     return atan2(dot_n, dot_e), hypot(dot_e, dot_n)
 
   def crater(
@@ -696,7 +710,7 @@ class SphereSurface:
             deg_r * 0.78,
             n=26,
             rough=0.06,
-            shift_screen=(self._SUN_SX * rad_shift * 0.72, self._SUN_SY * rad_shift * 0.72),
+            shift_screen=(self.sun_sx * rad_shift * 0.72, self.sun_sy * rad_shift * 0.72),
         ),
         self.ink_color,
         0.82 * opacity * fade,
@@ -744,7 +758,7 @@ class SphereSurface:
               deg_r * 0.13,
               n=14,
               rough=0.12,
-              shift_screen=(self._SUN_SX * rad_shift * 0.18, self._SUN_SY * rad_shift * 0.18),
+              shift_screen=(self.sun_sx * rad_shift * 0.18, self.sun_sy * rad_shift * 0.18),
           ),
           rim_col,
           0.90 * fade,
@@ -791,7 +805,7 @@ class SphereSurface:
             deg_r * 0.62,
             n=28,
             rough=0.07,
-            shift_screen=(self._SUN_SX * rad_shift * 0.55, self._SUN_SY * rad_shift * 0.55),
+            shift_screen=(self.sun_sx * rad_shift * 0.55, self.sun_sy * rad_shift * 0.55),
         ),
         self.ink_color,
         0.54 * fade,
@@ -868,7 +882,7 @@ class SphereSurface:
             deg_r * 0.26,
             n=14,
             rough=0.08,
-            shift_screen=(-self._SUN_SX * radians(deg_r) * 0.14, -self._SUN_SY * radians(deg_r) * 0.14),
+            shift_screen=(-self.sun_sx * radians(deg_r) * 0.14, -self.sun_sy * radians(deg_r) * 0.14),
         ),
         self.ink_color,
         0.55 * fade,

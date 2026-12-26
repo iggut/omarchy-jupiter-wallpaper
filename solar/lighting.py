@@ -28,15 +28,14 @@ def _light_cap(level: float, elevation: float) -> str:
   return f"M{x:.4f} {y:.4f}{edge}A{RADIUS} {RADIUS} 0 0 1 {x:.4f} {y:.4f}Z"
 
 
-def _planet_light(direction: float, elevation: float, p: ThemePalette) -> str:
-  # Sample a continuous tone curve on both sides of N dot L = 0.
-  # Zero slope at the terminator avoids a hard opacity step when a tiny
-  # crescent appears or disappears.
-  light = oval(0, 0, RADIUS, RADIUS, p.ink, .24)
-  steps = 40
+def _planet_light(direction: float, elevation: float, p: ThemePalette, *, steps: int = 64) -> str:
+  # Keep sunlit hemispheres luminous with a light ambient base, and step shells
+  # uniformly in surface normal cosine (N·L) with a smoothstep opacity curve so
+  # both sunlit faces and backlit crescents render velvety with zero banding.
+  light = oval(0, 0, RADIUS, RADIUS, p.ink, .06)
   for angle, z, color, opacity in (
-      (direction, elevation, p.sun_mid, .32),
-      (direction + 180, -elevation, p.ink, .78),
+      (direction, elevation, p.sun_mid, .27),
+      (direction + 180, -elevation, p.ink, .76),
   ):
     layer = []
     previous = 0.0
@@ -96,7 +95,7 @@ class Sun:
         left, right = [], []
     return "".join(paths)
 
-  def eclipse(self, x: float, y: float, z: float, radius: float, ink: str) -> tuple[str, float]:
+  def eclipse(self, x: float, y: float, z: float, radius: float, ink: str, *, steps: int = 72) -> tuple[str, float]:
     """Return the globe shadow SVG and fraction of a moon covered by the planet."""
     u, v, depth = self.project(x, y, z)
     distance = hypot(u, v)
@@ -129,15 +128,17 @@ class Sun:
         half = sqrt(max(0, r*r - (row-v)**2))
         return u-half, u+half
 
-      contour = self.footprint(max(-limit, v-r), min(limit, v+r), interval, 72, incidence)
+      contour = self.footprint(max(-limit, v-r), min(limit, v+r), interval, steps, incidence)
       if contour:
         shadow += path(contour, ink, opacity)
     return (group(f"rotate({self.angle:.5f})", shadow) if shadow else ""), 0.
 
-  def ring_shadows(self, ratio: float, scale: float, ink: str) -> tuple[str, str]:
-    """Project the near half of each annulus onto Saturn and its umbra back onto the rings."""
+  def ring_shadows(self, ratio: float, scale: float, ink: str, *, bands=None, max_r: float = 440,
+                   steps: int = 240) -> tuple[str, str]:
+    """Project the near half of each annulus onto the globe and its umbra back onto the rings."""
     if scale <= 0:
       return "", ""
+    ring_bands = RING_BANDS if bands is None else bands
     rise = sqrt(1 - ratio**2)
     a, b, sx = self.project(1, 0, 0)
     c, d, sy = self.project(0, ratio, rise)
@@ -150,7 +151,7 @@ class Sun:
       slope = (a*b + c*d) / across**2
       # Resolve both sides of the projected annulus independently. Only
       # the part between the sunlight and the globe can block the light.
-      for inner, outer, opacity in RING_BANDS:
+      for inner, outer, opacity in ring_bands:
         bound = min(RADIUS, outer*scale*across)
         contours = []
         for sign in (-1, 1):
@@ -165,7 +166,7 @@ class Sun:
             mid = (max(lo, -limit)+min(hi, limit))/2
             depth = (sx*(d*mid-c*v) + sy*(a*v-b*mid))/determinant
             return (lo, hi) if depth > 0 else (1, -1)
-          contours.append(self.footprint(-bound, bound, interval, 320))
+          contours.append(self.footprint(-bound, bound, interval, steps))
         if any(contours):
           globe += path("".join(contours), ink, opacity)
     # In ring-plane coordinates the planet's shadow is the antisolar
@@ -174,7 +175,7 @@ class Sun:
     points = []
     for i in range(181):
       t = pi*(i/180 - .5)
-      r = min(440, RADIUS/(scale*max(1e-6, hypot(sin(t), determinant*cos(t)))))
+      r = min(max_r, RADIUS/(scale*max(1e-6, hypot(sin(t), determinant*cos(t)))))
       points.append((r*cos(t+bearing), ratio*r*sin(t+bearing)))
     return group(f"rotate({self.angle:.5f})", globe), path(pts_d(points), ink, .81)
 
@@ -183,8 +184,8 @@ RING_BANDS = ((244, 274, .23), (275, 331, .63), (345, 372, .46),
               (375.5, 381.5, .35), (383.5, 385.5, .27))
 
 
-def moon_light(sun: Sun, coverage: float, palette: ThemePalette) -> str:
-  light = _planet_light(sun.angle, sun.elevation, palette)
+def moon_light(sun: Sun, coverage: float, palette: ThemePalette, *, steps: int = 10) -> str:
+  light = _planet_light(sun.angle, sun.elevation, palette, steps=steps)
   if coverage:
     # Reduce direct lighting as the planet covers the Sun. Keep diffuse
     # fill on the face so the eyes and terrain survive totality.

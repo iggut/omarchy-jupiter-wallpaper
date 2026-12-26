@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -124,6 +125,11 @@ def _cmd_build(args: argparse.Namespace) -> int:
       print(f"Wrote still: {webp}")
       continue
     mp4 = out_dir / "loops" / f"{wp.stem}.mp4"
+    portrait_out = (
+        None
+        if (args.no_portraits or wp.slug == "solar-system")
+        else (out_dir / "loops" / ".solar-portraits" / f"{wp.stem}.mp4")
+    )
     build_loop_mp4(
         wp,
         pal,
@@ -131,10 +137,14 @@ def _cmd_build(args: argparse.Namespace) -> int:
         workers=args.workers,
         encoder=args.encoder,
         vaapi_device=args.vaapi_device,
+        portrait_out=portrait_out,
     )
     webp = out_dir / f"{wp.stem}.webp"
     extract_still_webp(mp4, webp)
-    print(f"Wrote loop + still: {mp4}, {webp}")
+    if portrait_out is not None and portrait_out.is_file():
+      print(f"Wrote loop + portrait + still: {mp4}, {portrait_out}, {webp}")
+    else:
+      print(f"Wrote loop + still: {mp4}, {webp}")
     if not args.no_intro:
       intro = out_dir / "intros" / f"{wp.stem}.mp4"
       build_intro_mp4(
@@ -246,7 +256,13 @@ def build_parser() -> argparse.ArgumentParser:
   p_build.add_argument("--still-only", action="store_true", help="Fast path: build only lossless WebP stills")
   p_build.add_argument("--svg-only", action="store_true", help="Emit raw SVG frame 0 only")
   p_build.add_argument("--no-intro", action="store_true", help="Skip 30fps intro MP4 generation")
-  p_build.add_argument("--workers", type=int, default=6, help="Parallel rsvg-convert workers")
+  p_build.add_argument("--no-portraits", action="store_true", help="Skip 1600x1600 live camera portrait generation")
+  p_build.add_argument(
+      "--workers",
+      type=int,
+      default=min(12, os.cpu_count() or 6),
+      help="Parallel librsvg/Cairo worker processes",
+  )
   p_build.add_argument(
       "--encoder",
       choices=ENCODERS,

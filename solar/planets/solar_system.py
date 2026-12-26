@@ -114,6 +114,21 @@ def _stardust(p: ThemePalette, prefix: str, reveal: float) -> str:
   return bg + defs + group(f"translate({CX} {CY}) rotate({ROLL_DEG}) scale({reveal:.5f})", art)
 
 
+@lru_cache(maxsize=8)
+def _star_pinpricks(p: ThemePalette) -> str:
+  """Precompute stationary background star pinpricks once per palette."""
+  paper = p.cut_highlight if p.mode == "dark" else p.cut_shadow
+  rng = Random(1977)
+  out = []
+  for i in range(290):
+    a, r = rng.uniform(0, tau), rng.uniform(350, 1010)
+    x, y, _ = project_3d(r * cos(a), rng.gauss(0, 50), r * sin(a))
+    color = (p.sky_start, paper, p.sky_end, p.ink)[i % 4]
+    size = rng.uniform(.55, 2.1)
+    out.append(oval(f"{x:.1f}", f"{y:.1f}", f"{size:.1f}", f"{size:.1f}", color, rng.uniform(.35, .9)))
+  return "".join(out)
+
+
 def _stars(w: float, p: ThemePalette, anim: dict | None) -> str:
   paper = p.cut_highlight if p.mode == "dark" else p.cut_shadow
   out = []
@@ -121,16 +136,8 @@ def _stars(w: float, p: ThemePalette, anim: dict | None) -> str:
     scale = 1 if anim is None else anim["stars"][i]
     color = (p.sky_start, paper, p.sky_end)[i % 3] if i < 20 else p.ink
     out.append(render_star(x, y, r, w, i, color, scale))
-  # Seeded pinpricks are stationary. Only the larger four-point stars pulse.
-  rng = Random(1977)
-  for i in range(290):
-    a, r = rng.uniform(0, tau), rng.uniform(350, 1010)
-    x, y, _ = project_3d(r * cos(a), rng.gauss(0, 50), r * sin(a))
-    color = (p.sky_start, paper, p.sky_end, p.ink)[i % 4]
-    size = rng.uniform(.55, 2.1)
-    out.append(oval(f"{x:.1f}", f"{y:.1f}", f"{size:.1f}", f"{size:.1f}", color, rng.uniform(.35, .9)))
   opacity = 1 if anim is None else min(1, anim["dust"])
-  return f'<g opacity="{opacity:.4f}">' + "".join(out) + "</g>"
+  return f'<g opacity="{opacity:.4f}">' + "".join(out) + _star_pinpricks(p) + "</g>"
 
 
 def _arc(r: float, start: float, span: float, width: float, color: str, alpha: float) -> str:
@@ -334,7 +341,7 @@ def _moons(
     mx, my, mz = view.project(points[i])
     shadow, coverage = sun.eclipse(u, v, depth, radius, p.ink)
     shadows += shadow
-    light = moon_light(view.sun(points[i]), coverage, p)
+    light = moon_light(view.sun(points[i]), coverage, p, steps=10)
     mult = [0.0] * planet.companion_count
     mult[i] = 1.0
     ids = SvgIds(f"p{planet.index}_m{i}_")
@@ -360,7 +367,7 @@ def _planet(
   sc = radius * pop / RADIUS
   moons, shadows = _moons(planet, p, f_fast, orbital_phase(planet, f_slow), (x, y, sc, z))
   sun = View(x, y, sc, z, planet.axial_tilt_deg).sun()
-  art = render_globe(planet, f_fast, f_slow, p, sun, shadows, id_prefix=f"p{planet.index}_")
+  art = render_globe(planet, f_fast, f_slow, p, sun, shadows, detail="orrery", id_prefix=f"p{planet.index}_")
   placement = f"translate({x:.3f} {y:.3f}) scale({sc:.6f}) rotate({planet.axial_tilt_deg:g})"
   extent = {"saturn": 1.8, "uranus": 1.48}.get(planet.slug, 1.04)
   layers = [(z, group(placement, art), x, y, radius*pop*extent)]
@@ -427,6 +434,9 @@ class SolarSystemWallpaper(PlanetWallpaper):
     return orrery_intro_params(k, n_planets=len(ORRERY_SPECS), n_stars=len(STARS))
 
   def verify_extra(self, video_path: Path) -> None:
+    from ..verify import iframe_baseline_offset, video_keyframe_indices
+    keyframes = video_keyframe_indices(video_path)
+
     def check_crop(name: str, crop: str, width: int, height: int, abs_tol: float = 0.30) -> None:
       size = width * height * 3
       pixels = sp.check_output([
@@ -441,12 +451,14 @@ class SolarSystemWallpaper(PlanetWallpaper):
         b = (k % self.loop_frames) * size
         return sum(abs(pixels[a + i] - pixels[b + i]) for i in range(0, size, 3)) / (size // 3)
 
+      offset = iframe_baseline_offset(change, keyframes, self.fast_frames, self.loop_frames)
       for k in range(0, self.loop_frames, self.fast_frames):
         nearby = median(change(k + j) for j in range(-5, 6) if j)
         step = change(k)
-        print(f"SolarSystem {name} RGB change at frame {k} {step:.3f}, nearby median {nearby:.3f}")
-        if not ((nearby > 0 and 0.75 <= step / nearby <= 1.25) or abs(step - nearby) <= abs_tol):
-          raise ValueError(f"SolarSystem {name} hesitates or jumps at frame {k} ({step:.3f} vs {nearby:.3f})")
+        expected = nearby + (offset if k in keyframes else 0.0)
+        print(f"SolarSystem {name} RGB change at frame {k} {step:.3f}, expected {expected:.3f}")
+        if not ((expected > 0 and 0.75 <= step / expected <= 1.25) or abs(step - expected) <= abs_tol):
+          raise ValueError(f"SolarSystem {name} hesitates or jumps at frame {k} ({step:.3f} vs {expected:.3f})")
 
     check_crop("Sun", "420:420:1710:796", 420, 420)
     check_crop("Foreground Orbit", "900:260:1470:1240", 900, 260)

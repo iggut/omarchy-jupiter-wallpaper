@@ -127,11 +127,15 @@ class EclipseTests(unittest.TestCase):
         solo = planet.scene(frame, self.palette).decode()
         body = _planet(idx, tau*frame/SYSTEM_FRAMES, frame % 192, frame, self.palette, None)[0][1]
         sun = View.at_frame(planet, frame).sun()
-        light = _planet_light(sun.angle, sun.elevation, self.palette)
-        self.assertTrue(light in solo and light in body)
+        self.assertTrue(_planet_light(sun.angle, sun.elevation, self.palette, steps=64) in solo)
+        self.assertTrue(_planet_light(sun.angle, sun.elevation, self.palette, steps=28) in body)
         if planet.slug == "saturn":
-          for shadow in sun.ring_shadows(RING_RY_RATIO, 1, self.palette.ink):
-            self.assertTrue(shadow and shadow in solo and shadow in body)
+          for shadow_hero, shadow_orrery in zip(
+              sun.ring_shadows(RING_RY_RATIO, 1, self.palette.ink, steps=240),
+              sun.ring_shadows(RING_RY_RATIO, 1, self.palette.ink, steps=120),
+          ):
+            self.assertTrue(shadow_hero and shadow_hero in solo)
+            self.assertTrue(shadow_orrery and shadow_orrery in body)
 
   def test_inner_planets_use_centered_portraits(self):
     for planet in list_wallpapers()[:2]:

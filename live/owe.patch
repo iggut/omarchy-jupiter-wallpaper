@@ -1,13 +1,13 @@
-diff --git a/src/daemon/daemon_ipc.c b/src/daemon/daemon_ipc.c
+diff --git i/src/daemon/daemon_ipc.c w/src/daemon/daemon_ipc.c
 index 1f5829d..ad7e00a 100644
---- a/src/daemon/daemon_ipc.c
-+++ b/src/daemon/daemon_ipc.c
+--- i/src/daemon/daemon_ipc.c
++++ w/src/daemon/daemon_ipc.c
 @@ -26,6 +26,7 @@
  #include "watch.h"
  #include "json.h"
  #include "xdg.h"
 +#include "solar.h"
-
+ 
  #define MAX_CLIENTS OWE_IPC_MAX_CLIENTS
  struct owed_ipc {
 @@ -220,8 +221,11 @@ static void handle_command(void *context, struct owe_ipc_client *c, const char *
@@ -38,16 +38,16 @@ index 1f5829d..ad7e00a 100644
                  owed_app_on_background_changed(resolved);
              }
              send_ok(c, NULL);
-diff --git a/src/daemon/main.c b/src/daemon/main.c
+diff --git i/src/daemon/main.c w/src/daemon/main.c
 index 3630b19..fa13f75 100644
---- a/src/daemon/main.c
-+++ b/src/daemon/main.c
+--- i/src/daemon/main.c
++++ w/src/daemon/main.c
 @@ -31,6 +31,7 @@
  #include "transcode.h"
  #include "watch.h"
  #include "xdg.h"
 +#include "solar.h"
-
+ 
  static owed_app_t g_app;
  static int g_sigpipe[2];
 @@ -749,6 +750,12 @@ int owed_app_start_intro(const char *path, bool from_still, bool hold) {
@@ -79,10 +79,10 @@ index 3630b19..fa13f75 100644
      app->loop_at_ms = monotonic_ms() + THEME_LOOP_DELAY_MS;
      set_source(resolved_path, kind);
  }
-diff --git a/src/daemon/shell.c b/src/daemon/shell.c
+diff --git i/src/daemon/shell.c w/src/daemon/shell.c
 index aae5311..b464e5b 100644
---- a/src/daemon/shell.c
-+++ b/src/daemon/shell.c
+--- i/src/daemon/shell.c
++++ w/src/daemon/shell.c
 @@ -61,3 +61,19 @@ int owed_shell_plugin_set(bool enabled) {
      OWE_INFO("shell background %s", enabled ? "enabled" : "disabled");
      return 0;
@@ -103,29 +103,20 @@ index aae5311..b464e5b 100644
 +    if (owe_spawn_capture(command, suspend, result, sizeof result, 500))
 +        owed_shell_plugin_set(false);
 +}
-diff --git a/src/daemon/shell.h b/src/daemon/shell.h
+diff --git i/src/daemon/shell.h w/src/daemon/shell.h
 index 162f3ed..cba2a02 100644
---- a/src/daemon/shell.h
-+++ b/src/daemon/shell.h
+--- i/src/daemon/shell.h
++++ w/src/daemon/shell.h
 @@ -5,3 +5,4 @@
  /* Enable or disable the Omarchy shell background plugin. Returns 0 when the
   * shell accepted the change. */
  int owed_shell_plugin_set(bool enabled);
 +void owed_shell_solar_reveal(void);
-diff --git a/src/render/mpv.c b/src/render/mpv.c
-index e4743d2..dc4db6a 100644
---- a/src/render/mpv.c
-+++ b/src/render/mpv.c
-@@ -21,6 +21,8 @@
- #include "render.h"
- #include "wayland.h"
-
-+#include "camera.h"
-+
- struct owe_mpv {
-     struct owe_wayland *wl;
-     mpv_handle *handle;
-@@ -347,6 +349,7 @@ struct owe_mpv *owe_mpv_new(struct owe_wayland *wl) {
+diff --git i/src/render/mpv.c w/src/render/mpv.c
+index e4743d2..660efb1 100644
+--- i/src/render/mpv.c
++++ w/src/render/mpv.c
+@@ -347,16 +347,19 @@ struct owe_mpv *owe_mpv_new(struct owe_wayland *wl) {
      mpv_observe_property(m->handle, 2, "dwidth", MPV_FORMAT_INT64);
      mpv_observe_property(m->handle, 3, "dheight", MPV_FORMAT_INT64);
      mpv_observe_property(m->handle, 4, "hwdec-current", MPV_FORMAT_STRING);
@@ -133,7 +124,11 @@ index e4743d2..dc4db6a 100644
      OWE_INFO("libmpv ready");
      return m;
  }
-@@ -357,6 +360,7 @@ void owe_mpv_free(struct owe_mpv *m) {
+ 
++static void camera_free(void);
+ void owe_mpv_free(struct owe_mpv *m) {
+     if (!m) {
+         return;
      }
      if (m->ctx) {
          owe_egl_make_current(owe_app_get()->egl);
@@ -141,33 +136,54 @@ index e4743d2..dc4db6a 100644
          mpv_render_context_set_update_callback(m->ctx, NULL, NULL);
          mpv_render_context_free(m->ctx);
      }
-@@ -489,6 +493,25 @@ int owe_mpv_load(struct owe_mpv *m, const char *path, bool loop) {
+@@ -480,6 +483,8 @@ static char *loop_edl(const char *path, int *copies) {
+     return edl;
+ }
+ 
++#include "camera.h"
++
+ int owe_mpv_load(struct owe_mpv *m, const char *path, bool loop) {
+     char *edl = NULL;
+     int copies = 1;
+@@ -489,6 +494,33 @@ int owe_mpv_load(struct owe_mpv *m, const char *path, bool loop) {
      if (!m || !path || !*path) {
          return -1;
      }
-+    char atlas[PATH_MAX];
-+    int view = loop ? solar_view(path, "/loops", atlas) : 0;
-+    if (view && m->has_video && camera.current && !strcmp(camera.atlas, atlas)) {
-+        camera.target = view;
-+        camera.last = camera_now();
++    char loops_dir[PATH_MAX];
++    int view = loop ? solar_view(path, "/loops", loops_dir) : 0;
++    if (view && m->has_video && camera.state != CAM_OFF && !strcmp(camera.loops_dir, loops_dir)) {
++        camera_fly_to(m, view);
 +        snprintf(m->path, sizeof m->path, "%s", path);
-+        OWE_INFO("Solar flight to %d at %.3f", view, camera.pts);
 +        return 0;
 +    }
 +    owe_egl_make_current(owe_app_get()->egl);
-+    if (camera.program) camera_free();
++    camera_free();
 +    const char *logical = path;
-+    if (view && camera_init()) {
++    char stream_path[PATH_MAX];
++    bool is_crop = false;
++    if (view && solar_stream_path(loops_dir, view, stream_path, sizeof stream_path, &is_crop)) {
++        camera.state = CAM_STEADY;
 +        camera.current = camera.target = view;
-+        camera.position = view == 9 ? 0 : 1;
-+        snprintf(camera.atlas,sizeof camera.atlas,"%s",atlas);
-+        path = atlas;
++        camera.primary_view = view;
++        camera.primary_crop = is_crop;
++        camera.primary_dirty = true;
++        camera.primary_rendered = false;
++        camera.position = (view == 9) ? 0.0 : 1.0;
++        camera.last_tick = camera_now();
++        camera_anchor_clock(0.0);
++        snprintf(camera.loops_dir, sizeof camera.loops_dir, "%s", loops_dir);
++        path = stream_path;
 +        cmd[1] = path;
++        OWE_INFO("Solar steady view=%d crop=%d stream=%s", view, is_crop, path);
 +    }
      if (loop && (length = loop_copy_length(path)) > 0 && (edl = loop_edl(path, &copies))) {
          cmd[1] = edl;
      }
-@@ -499,7 +522,7 @@ int owe_mpv_load(struct owe_mpv *m, const char *path, bool loop) {
+@@ -496,10 +528,11 @@ int owe_mpv_load(struct owe_mpv *m, const char *path, bool loop) {
+     rc = mpv_command(m->handle, cmd);
+     free(edl);
+     if (rc < 0) {
++        camera_free();
          OWE_ERROR("loadfile failed: %s", mpv_error_string(rc));
          return -1;
      }
@@ -176,29 +192,124 @@ index e4743d2..dc4db6a 100644
      if (copies > 1) OWE_INFO("Loop plays as %d copies of %.3f s", copies, length);
      m->repeats = copies;
      m->copy_length = copies > 1 ? length : 0.0;
-@@ -622,6 +645,8 @@ bool owe_mpv_process_updates(struct owe_mpv *m) {
+@@ -519,6 +552,8 @@ void owe_mpv_stop(struct owe_mpv *m) {
+     if (!m) {
+         return;
+     }
++    owe_egl_make_current(owe_app_get()->egl);
++    camera_free();
+     mpv_command(m->handle, cmd);
+     m->has_video = false;
+     m->path[0] = '\0';
+@@ -543,6 +578,15 @@ void owe_mpv_set_paused(struct owe_mpv *m, bool paused) {
+     }
+     m->paused = paused;
+     m->pause_known = true;
++    if (camera.state != CAM_OFF && camera.paused != paused) {
++        camera.clock_base = camera_clock();
++        camera.clock_time = camera_now();
++        camera.paused = paused;
++        if (camera.aux.handle && (!paused ? !camera.aux.paused : true)) {
++            int pv = paused ? 1 : 0;
++            mpv_set_property_async(camera.aux.handle, 0, "pause", MPV_FORMAT_FLAG, &pv);
++        }
++    }
+     OWE_INFO("mpv %s", paused ? "paused" : "resumed");
+ }
+ 
+@@ -622,7 +666,18 @@ bool owe_mpv_process_updates(struct owe_mpv *m) {
              m->file_loaded = true;
          } else if (event->event_id == MPV_EVENT_PROPERTY_CHANGE) {
              mpv_event_property *property = event->data;
+-            if (property && property->format == MPV_FORMAT_FLAG && property->data &&
 +            if (property && property->format == MPV_FORMAT_DOUBLE && property->data &&
-+                !strcmp(property->name, "time-pos")) camera.pts = *(double *)property->data;
-             if (property && property->format == MPV_FORMAT_FLAG && property->data &&
++                strcmp(property->name, "time-pos") == 0) {
++                double raw = *(double *)property->data;
++                if (m->copy_length > 0.0) {
++                    raw = fmod(raw, m->copy_length);
++                    if (m->copy_length - raw < 0.001) raw = 0.0;
++                }
++                if (camera.state != CAM_OFF) {
++                    camera.primary_pts = camera_wrap(raw);
++                    camera_anchor_clock(camera.primary_pts);
++                }
++            } else if (property && property->format == MPV_FORMAT_FLAG && property->data &&
                  strcmp(property->name, "eof-reached") == 0) {
                  m->eof = *(int *)property->data != 0;
-@@ -671,7 +696,16 @@ const char *owe_mpv_hwdec(struct owe_mpv *m) {
- }
-
- static int render_target(struct owe_mpv *m, mpv_render_param *params) {
-+    mpv_opengl_fbo *dest = params[0].data;
-+    mpv_opengl_fbo target = {.fbo = camera.frame, .w = 6400, .h = 3840};
-+    int top_down = 0;
-+    int *flip = params[1].data;
-+    if (camera.current) {
-+        params[0].data = &target;
-+        params[1].data = &top_down;
+             } else if (property && strcmp(property->name, "dwidth") == 0) {
+@@ -652,11 +707,16 @@ bool owe_mpv_process_updates(struct owe_mpv *m) {
+     }
+     owe_egl_make_current(owe_app_get()->egl);
+     flags = mpv_render_context_update(m->ctx);
+-    if ((flags & MPV_RENDER_UPDATE_FRAME) && m->file_loaded) m->has_frame = true;
++    if ((flags & MPV_RENDER_UPDATE_FRAME) && m->file_loaded) {
++        m->has_frame = true;
++        camera.primary_dirty = true;
 +    }
-     int rc = mpv_render_context_render(m->ctx, params);
-+    if (camera.current && rc >= 0) camera_draw(dest->fbo,dest->w,dest->h,*flip);
++    bool aux_draw = (camera.state != CAM_OFF) && camera_process_aux(m);
++    bool animating = (camera.state != CAM_OFF && camera.state != CAM_STEADY);
+     /* A frame drawn before mpv reported the video's size does not count as
+      * ready. A paused video sends no further frame, so its size arriving
+      * draws it again. */
+-    return (flags & MPV_RENDER_UPDATE_FRAME) != 0 ||
++    return (flags & MPV_RENDER_UPDATE_FRAME) != 0 || aux_draw || animating ||
+            (resized && m->has_frame && !m->ready && owe_mpv_video_size(m, NULL, NULL) == 0);
+ }
+ 
+@@ -671,7 +731,9 @@ const char *owe_mpv_hwdec(struct owe_mpv *m) {
+ }
+ 
+ static int render_target(struct owe_mpv *m, mpv_render_param *params) {
+-    int rc = mpv_render_context_render(m->ctx, params);
++    int rc = (camera.state != CAM_OFF)
++        ? camera_render_composite(m, params)
++        : mpv_render_context_render(m->ctx, params);
      if (rc < 0) {
          if (!*m->error) OWE_ERROR("mpv OpenGL render failed: %s", mpv_error_string(rc));
          snprintf(m->error, sizeof(m->error), "OpenGL render failed: %s", mpv_error_string(rc));
+@@ -761,6 +823,9 @@ void owe_mpv_report_swap(struct owe_mpv *m) {
+     if (m && m->ctx) {
+         mpv_render_context_report_swap(m->ctx);
+     }
++    if (camera.aux.ctx && camera.aux.rendered) {
++        mpv_render_context_report_swap(camera.aux.ctx);
++    }
+ }
+ 
+ /* Render offscreen for preparation or an outgoing video snapshot. */
+@@ -824,6 +889,9 @@ int owe_mpv_snapshot(struct owe_mpv *m, const char *path, int w, int h) {
+  * 200 ms. No position exists before that frame. */
+ double owe_mpv_time_pos(struct owe_mpv *m) {
+     double pos = -1.0;
++    if (m && camera.state != CAM_OFF && m->ready) {
++        return camera_clock();
++    }
+     if (m && m->handle && m->ready) {
+         mpv_get_property(m->handle, "time-pos", MPV_FORMAT_DOUBLE, &pos);
+         /* A loop plays as copies of the file: report the position within
+diff --git i/src/render/mpv.h w/src/render/mpv.h
+index f349fda..4382b5b 100644
+--- i/src/render/mpv.h
++++ w/src/render/mpv.h
+@@ -19,6 +19,7 @@ bool owe_mpv_has_video(struct owe_mpv *m);
+ bool owe_mpv_is_paused(struct owe_mpv *m);
+ bool owe_mpv_ready(struct owe_mpv *m);
+ bool owe_mpv_has_frame(struct owe_mpv *m);
++bool owe_mpv_animating(struct owe_mpv *m);
+ const char *owe_mpv_path(struct owe_mpv *m);
+ int owe_mpv_video_size(struct owe_mpv *m, int *w, int *h);
+ 
+diff --git i/src/render/wayland.c w/src/render/wayland.c
+index bd0b3a3..906b191 100644
+--- i/src/render/wayland.c
++++ w/src/render/wayland.c
+@@ -738,6 +738,9 @@ void owe_wayland_render_pending(struct owe_wayland *wl) {
+                 fading = !owe_still_render_overlay(app->transition, out);
+                 transition_drawn = true;
+             }
++            if (video_drawn && owe_mpv_animating(app->mpv)) {
++                fading = true;
++            }
+             out->fading = fading;
+             /* Re-read the connector state without the cache. A blank between
+              * the check above and this swap would block inside Mesa until the
