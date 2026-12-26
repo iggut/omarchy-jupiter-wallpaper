@@ -23,7 +23,8 @@ class SaturnTests(unittest.TestCase):
     check_unique_svg_ids(self.saturn.intro_frame(80, self.catppuccin), "saturn intro(80)")
     orrery_body = self.saturn.render_body(0, 0, self.catppuccin, detail="orrery", id_prefix="p6_")
     check_unique_svg_ids(f"<svg>{orrery_body}</svg>".encode("utf-8"), "saturn orrery body")
-    self.assertIn('id="p6_back_ring_clip"', orrery_body)
+    self.assertIn('id="p6_back_ring_rsh_flt"', orrery_body)
+    self.assertIn('id="p6_front_ring_rsh_flt"', orrery_body)
     self.assertIn('id="p6_ball"', orrery_body)
 
   def test_unwrapped_loop_dual_clock_and_intro_handoff(self) -> None:

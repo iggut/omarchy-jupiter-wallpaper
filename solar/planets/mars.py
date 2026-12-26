@@ -17,14 +17,14 @@ Features (matching Jupiter's flat-cutout + dry-brush standard):
 
 from __future__ import annotations
 
-from math import cos, pi, radians, sin, tau
+from math import cos, hypot, pi, radians, sin, tau
 from pathlib import Path
 
 from ..base import FAST_FRAMES, LOOP_FRAMES, RADIUS, PlanetWallpaper
 from ..geometry import SYSTEM_FRAMES
-from ..lighting import Sun
+from ..lighting import Sun, subsolar_focus
 from ..orbits import orbit_frame
-from ..surface import SphereSurface, SurfaceMap, limb_shading_svg, render_minor_stone
+from ..surface import SphereSurface, SurfaceMap, render_minor_stone
 from ..svg import SvgIds, group, oval, render_cut_grad
 from ..theme import ThemePalette, mix
 
@@ -122,9 +122,11 @@ def _draw_shield_volcano(
   flank_dark = mix(pal.ridge_dark, pal.rust, 0.42)
   flank_lit = mix(pal.lava_apron, pal.peach, 0.50)
   caldera_floor = mix(pal.ridge_dark, pal.ink, 0.58)
-  m.dab(lon - deg_r * 0.12, lat - deg_r * 0.10, deg_r * 1.18, pal.ink, 0.28 * fade, rough=0.14)
+  sun_ang, _ = m._sun_screen_angle_on_cap(lon, lat)
+  s_cos, s_sin = cos(sun_ang), sin(sun_ang)
+  m.dab(lon - deg_r * 0.14 * s_cos / clat, lat - deg_r * 0.14 * s_sin, deg_r * 1.18, pal.ink, 0.28 * fade, rough=0.14)
   m.dab(lon, lat, deg_r * 1.02, flank_dark, 0.64 * fade, rough=0.14)
-  m.dab(lon + deg_r * 0.14, lat + deg_r * 0.11, deg_r * 0.72, flank_lit, 0.60 * fade, rough=0.13)
+  m.dab(lon + deg_r * 0.15 * s_cos / clat, lat + deg_r * 0.15 * s_sin, deg_r * 0.72, flank_lit, 0.60 * fade, rough=0.13)
   if hero:
     for ang_deg, w_scale, op in ((22, 1.0, 0.46), (118, 0.85, 0.36), (208, 1.05, 0.42), (304, 0.90, 0.38)):
       ang = radians(ang_deg)
@@ -137,18 +139,18 @@ def _draw_shield_volcano(
             lon + deg_r * (u * cos(ang) + wob * cos(perp)) / clat,
             lat + deg_r * (u * sin(ang) + wob * sin(perp)),
         ))
-      ridge_col = pal.gold if ang_deg in (22, 304) else pal.ridge_dark
+      ridge_col = pal.gold if cos(ang - sun_ang) > 0.15 else pal.ridge_dark
       m.line(knots, (2.4 if is_olympus else 1.6) * w_scale, ridge_col, op * fade, steps=4)
     scarp_knots = [
-        (lon + deg_r * 1.02 * cos(ang) / clat, lat + deg_r * 1.02 * sin(ang))
-        for ang in (-0.35, 0.30, 0.95, 1.60)
+        (lon + deg_r * 1.02 * cos(sun_ang + off) / clat, lat + deg_r * 1.02 * sin(sun_ang + off))
+        for off in (-0.98, -0.32, 0.32, 0.98)
     ]
     m.line(scarp_knots, 2.2 if is_olympus else 1.5, pal.gold, 0.58 * fade, steps=4)
     if is_olympus:
       # Basal aureole shadow cliff on the antisolar flank
       sh_scarp = [
-          (lon + deg_r * 1.04 * cos(ang) / clat, lat + deg_r * 1.04 * sin(ang))
-          for ang in (2.4, 3.05, 3.7, 4.35)
+          (lon + deg_r * 1.04 * cos(sun_ang + pi + off) / clat, lat + deg_r * 1.04 * sin(sun_ang + pi + off))
+          for off in (-0.98, -0.32, 0.32, 0.98)
       ]
       m.line(sh_scarp, 2.6, pal.ink, 0.54 * fade, steps=4)
   m.crater(
@@ -295,14 +297,25 @@ def _martian_dust_plumes(w_slow: float, pal: ThemePalette, detail: str, sun: Sun
     n = 12
     knots = []
     sh_knots = []
+    mid_lo, mid_la = lo0 + 0.5 * span, la0 + 0.5 * curve
+    mx, my, mz = m.project(mid_lo, mid_la)
+    nl = (mx * cos(sa) * sun.lateral + my * sin(sa) * sun.lateral) / RADIUS + mz * sun.elevation
+    sh_day = max(0.0, min(1.0, (nl + 0.05) / 0.35)) if mz >= 0.04 else 0.0
+    _, east, north = m._tangent_basis(mid_lo, mid_la)
+    re, rn = m._rot_vec(*east), m._rot_vec(*north)
+    de = -(re[0] * cos(sa) + re[1] * sin(sa))
+    dn = -(rn[0] * cos(sa) + rn[1] * sin(sa))
+    dmag = hypot(de, dn) or 1.0
+    clat = max(0.3, cos(radians(mid_la)))
+    sh_dlo, sh_dla = 2.4 * (de / dmag) / clat, 2.4 * (dn / dmag)
     for j in range(n):
       u = j / (n - 1)
       lo = lo0 + span * u
       la = la0 + curve * sin(pi * u) + 3.2 * sin(u * 6.0 + lo0 * 0.04)
       knots.append((lo, la))
-      sh_knots.append((lo - 1.4, la - 2.1))
-    if hero:
-      m.line(sh_knots, wid * 1.12, pal.ridge_dark, op * 0.56, steps=4)
+      sh_knots.append((lo + sh_dlo, la + sh_dla))
+    if hero and sh_day > 0.02:
+      m.line(sh_knots, wid * 1.10, pal.ridge_dark, op * 0.54 * sh_day, steps=4)
     m.line(knots, wid, getattr(pal, col_attr), op, steps=4)
     if hero:
       m.line([(lo + 1.8, la + 1.6) for lo, la in knots[1:-1]], wid * 0.42, pal.frost, op * 0.78, steps=4)
@@ -366,9 +379,7 @@ class MarsWallpaper(PlanetWallpaper):
     inner = f'<clipPath id="{ball_id}"><circle r="{RADIUS}"/></clipPath><g clip-path="url(#{ball_id})">'
     inner += oval(0, 0, RADIUS + 3, RADIUS + 3, palette.ink)
     rust_base = mix(palette.lava_apron, palette.rust, 0.35)
-    sa = radians(sun.angle)
-    fx = round(76.0 * sun.lateral * cos(sa), 1)
-    fy = round(76.0 * sun.lateral * sin(sa), 1)
+    fx, fy = subsolar_focus(sun, 76.0)
     inner += (
         f'<radialGradient id="{ids.i("mbase")}" gradientUnits="userSpaceOnUse" cx="{fx}" cy="{fy}" r="264">'
         f'<stop offset="0" stop-color="{rust_base}" stop-opacity=".94"/>'
@@ -379,17 +390,6 @@ class MarsWallpaper(PlanetWallpaper):
     )
     inner += _mars_surface(w_slow, palette, d_key, sun)
     inner += _martian_dust_plumes(w_slow, palette, d_key, sun)
-    if hero:
-      glow_op = _q(0.48 + 0.14 * sin(w_fast))
-      limb_col = mix(palette.peach, palette.gold, 0.34)
-      inner += group(
-          f"rotate({sun.angle:.2f})",
-          f'<circle r="{RADIUS - 2.5}" fill="none" stroke="{limb_col}" stroke-width="5.5" '
-          f'stroke-dasharray="280 1200" stroke-dashoffset="-140" stroke-linecap="round" stroke-opacity="{_q(glow_op * 0.56)}"/>'
-          f'<circle r="{RADIUS - 1.5}" fill="none" stroke="{palette.peach}" stroke-width="2.4" '
-          f'stroke-dasharray="300 1200" stroke-dashoffset="-150" stroke-linecap="round" stroke-opacity="{glow_op}"/>',
-      )
-    inner += limb_shading_svg(RADIUS, palette, ids, "limb", max_op=0.64, sun=sun)
     return p + inner + "</g>"
 
   def render_companions(

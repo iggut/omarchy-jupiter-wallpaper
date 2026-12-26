@@ -23,9 +23,9 @@ from pathlib import Path
 
 from ..base import FAST_FRAMES, RADIUS, PlanetWallpaper
 from ..geometry import SYSTEM_FRAMES
-from ..lighting import Sun
+from ..lighting import Sun, subsolar_focus
 from ..orbits import orbit_frame
-from ..surface import SphereSurface, limb_shading_svg
+from ..surface import SphereSurface
 from ..svg import SvgIds, group, oval, path, pts_d, render_cut_grad
 from ..theme import ThemePalette, mix
 
@@ -343,10 +343,7 @@ class MercuryWallpaper(PlanetWallpaper):
     inner = f'<clipPath id="{ball_id}"><circle r="{RADIUS}"/></clipPath><g clip-path="url(#{ball_id})">'
     inner += oval(0, 0, RADIUS + 3, RADIUS + 3, palette.ink)
     if solar_lighting:
-      sa = radians(sun.angle)
-      reach = 92.0 * sun.lateral
-      cx_r = round(reach * cos(sa), 1)
-      cy_r = round(reach * sin(sa), 1)
+      cx_r, cy_r = subsolar_focus(sun, 92.0)
       lighting_origin = f'cx="{cx_r}" cy="{cy_r}"'
     else:
       lighting_origin = 'cx="70" cy="-90"'
@@ -359,18 +356,6 @@ class MercuryWallpaper(PlanetWallpaper):
         + oval(0, 0, RADIUS, RADIUS, ids.url("mreg"))
     )
     inner += _mercury_surface(w_slow, palette, "hero" if hero else "orrery", sun)
-    if hero:
-      glint = _q(0.62 + 0.16 * sin(w_fast))
-      corona_op = _q(0.24 + 0.10 * cos(w_fast))
-      rim_rot = f"{sun.angle:.2f}" if solar_lighting else "-24"
-      inner += group(
-          f"rotate({rim_rot})",
-          f'<circle r="{RADIUS - 4}" fill="none" stroke="{palette.sun_core}" stroke-width="10" '
-          f'stroke-dasharray="240 1200" stroke-dashoffset="-120" stroke-linecap="round" stroke-opacity="{corona_op:.3f}"/>'
-          f'<circle r="{RADIUS - 2}" fill="none" stroke="{palette.sun_mid}" stroke-width="4.5" '
-          f'stroke-dasharray="270 1200" stroke-dashoffset="-135" stroke-linecap="round" stroke-opacity="{glint:.3f}"/>',
-      )
-    inner += limb_shading_svg(RADIUS, palette, ids, "limb", max_op=0.68, centered=solar_lighting, sun=sun if solar_lighting else None)
     return p + inner + "</g>"
 
   def draw_frame(self, f_fast, f_slow, palette, anim=None):

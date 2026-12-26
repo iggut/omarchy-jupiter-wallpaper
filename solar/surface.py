@@ -713,7 +713,7 @@ class SphereSurface:
             shift_screen=(self.sun_sx * rad_shift * 0.72, self.sun_sy * rad_shift * 0.72),
         ),
         self.ink_color,
-        0.82 * opacity * fade,
+        0.72 * opacity * fade,
     )
     # Sunlit inner wall crescent (opposite sunlight, catching rays inside the bowl)
     wall_w = max(1.4, self.radius * radians(deg_r) * 0.19)

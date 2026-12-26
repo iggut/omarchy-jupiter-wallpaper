@@ -35,6 +35,7 @@ class PlanetWallpaper(ABC):
   loop_frames: int = LOOP_FRAMES
   moon_frames: int = 0
   axial_tilt_deg: float = -9.0
+  oblate: float = 1.0
   stars: tuple[tuple[float, float, float], ...] = ()
   companion_count: int = 0
   companion_order: tuple[int, ...] = ()

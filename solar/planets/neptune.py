@@ -22,11 +22,11 @@ from math import atan2, ceil, copysign, cos, exp, hypot, pi, radians, sin, sqrt,
 from pathlib import Path
 
 from ..geometry import SYSTEM_FRAMES
-from ..lighting import Sun
+from ..lighting import Sun, ring_shadow_filter, subsolar_focus
 from ..orbits import limb_outline, orbit_frame
 from ..base import FAST_FRAMES, RADIUS, PlanetWallpaper
 from ..svg import SvgIds, group, oval, path, pts_d, render_cut_grad, strokes
-from ..surface import SurfaceMap, limb_shading_svg, render_eye_pair, rotating_cloud
+from ..surface import SurfaceMap, render_eye_pair, rotating_cloud
 from ..theme import ThemePalette, mix
 
 GDS_CX = -44.0
@@ -121,7 +121,7 @@ def _major_contour(name: str) -> str:
   return "M" + " ".join(pts) + "Z"
 
 
-def _neptune_current(i: int, w_slow: float, w_fast: float, cut_url: str, pal: ThemePalette, detail: str) -> str:
+def _neptune_current(i: int, w_slow: float, w_fast: float, cut_url: str, pal: ThemePalette, detail: str, sun: Sun = Sun(-35, .55)) -> str:
   hero = detail in ("hero", "full")
   height, half, travel, ph, amp, wash_attr = ORRERY_BELTS[i]
   rho = sqrt(max(1.0, RADIUS * RADIUS - height * height))
@@ -230,6 +230,8 @@ def _neptune_current(i: int, w_slow: float, w_fast: float, cut_url: str, pal: Th
           if abs(c) > limb + step:
             continue
           fade = 0.48 + 0.52 * cos(5.0 * lon_c_co + ph)
+          sa = radians(sun.angle)
+          sh_u, sh_v = -2.2 * cos(sa), -2.2 * sin(sa)
           a_pts, b_pts, sa_pts, sb_pts = [], [], [], []
           for j in range(37):
             t = j / 18.0 - 1.0
@@ -238,9 +240,9 @@ def _neptune_current(i: int, w_slow: float, w_fast: float, cut_url: str, pal: Th
             h = (1.0 - t * t) ** 1.75 * 1.65
             a_pts.append(project(u, v - h))
             b_pts.append(project(u, v + h))
-            sa_pts.append(project(u - 1.2, v + 2.4 - h * 0.9))
-            sb_pts.append(project(u - 1.2, v + 2.4 + h * 0.9))
-          res += path(pts_d(sa_pts + sb_pts[::-1]), pal.ink, 0.30 * fade)
+            sa_pts.append(project(u + sh_u, v + sh_v - h * 0.9))
+            sb_pts.append(project(u + sh_u, v + sh_v + h * 0.9))
+          res += path(pts_d(sa_pts + sb_pts[::-1]), pal.ink, 0.26 * fade)
           res += path(pts_d(a_pts + b_pts[::-1]), pal.catchlight, 0.58 * fade)
     if i in (2, 4, 7):
       for k in range(n_waves):
@@ -308,7 +310,7 @@ def _gds_collar(w_fast: float, pal: ThemePalette, ids: SvgIds, detail: str) -> t
   return edge, ink
 
 
-def _great_dark_spot(w_slow: float, w_fast: float, pal: ThemePalette, ids: SvgIds, detail: str) -> str:
+def _great_dark_spot(w_slow: float, w_fast: float, pal: ThemePalette, ids: SvgIds, detail: str, sun: Sun = Sun(-35, .55)) -> str:
   """Full Jupiter-GRS-architecture Great Dark Spot with feathery cirrus ribbons."""
   sx, sy = _gds_drift(w_fast)
   cx, cy = GDS_CX + sx, GDS_CY + sy
@@ -359,17 +361,21 @@ def _great_dark_spot(w_slow: float, w_fast: float, pal: ThemePalette, ids: SvgId
   gds_rim = ids.i("gds_rim")
   gds_clip = ids.i("gds_clip")
 
+  sa = radians(sun.angle)
+  sh_cx, sh_cy = round(22.0 * cos(sa), 1), round(14.0 * sin(sa), 1)
+  rx0, ry0 = round(-26.0 * cos(sa), 1), round(-22.0 * sin(sa), 1)
+  rx1, ry1 = round(26.0 * cos(sa), 1), round(22.0 * sin(sa), 1)
   defs = (
       f'<radialGradient id="{gds_id}" cx=".46" cy=".42" r=".58">'
       f'<stop offset="0" stop-color="{pal.slate_2}"/>'
       f'<stop offset=".52" stop-color="{deep_indigo}"/>'
       f'<stop offset="1" stop-color="{pal.ink}"/>'
       "</radialGradient>"
-      f'<radialGradient id="{gds_sh}" gradientUnits="userSpaceOnUse" cx="18" cy="-14" r="56">'
+      f'<radialGradient id="{gds_sh}" gradientUnits="userSpaceOnUse" cx="{sh_cx}" cy="{sh_cy}" r="56">'
       f'<stop offset=".35" stop-color="{pal.ink}" stop-opacity="0"/>'
       f'<stop offset="1" stop-color="{pal.ink}" stop-opacity=".62"/>'
       "</radialGradient>"
-      f'<linearGradient id="{gds_rim}" gradientUnits="userSpaceOnUse" x1="-24" y1="22" x2="26" y2="-22">'
+      f'<linearGradient id="{gds_rim}" gradientUnits="userSpaceOnUse" x1="{rx0}" y1="{ry0}" x2="{rx1}" y2="{ry1}">'
       f'<stop offset="0" stop-color="{pal.ice}" stop-opacity="0"/>'
       f'<stop offset=".58" stop-color="{pal.ice}" stop-opacity="0"/>'
       f'<stop offset="1" stop-color="{pal.frost}" stop-opacity=".92"/>'
@@ -444,9 +450,9 @@ def _great_dark_spot(w_slow: float, w_fast: float, pal: ThemePalette, ids: SvgId
         hh = h_max * (sin(pi * u) ** 1.18) * (0.78 + 0.22 * cos(u * 9.0 + w_fast + ph))
         top.append((px + nx * hh, py + ny * hh * 0.75))
         bot.append((px - nx * hh, py - ny * hh * 0.75))
-        sht.append((px + nx * hh * 0.9 - 1.2, py + ny * hh * 0.6 + 2.4))
-        shb.append((px - nx * hh * 0.9 - 1.2, py - ny * hh * 0.6 + 2.4))
-      cirrus += path(pts_d(sht + shb[::-1]), pal.ink, 0.28)
+        sht.append((px + nx * hh * 0.9 - 2.2 * cos(sa), py + ny * hh * 0.6 - 2.2 * sin(sa)))
+        shb.append((px - nx * hh * 0.9 - 2.2 * cos(sa), py - ny * hh * 0.6 - 2.2 * sin(sa)))
+      cirrus += path(pts_d(sht + shb[::-1]), pal.ink, 0.24)
       cirrus += path(pts_d(top + bot[::-1]), col, op)
   storm = group(f"translate({cx:.2f} {cy:.2f})", vortex + cirrus)
   return rotating_cloud(storm, w_slow, GDS_CX, GDS_CY)
@@ -501,7 +507,7 @@ def _scooter_and_ds2(w_slow: float, w_fast: float, pal: ThemePalette, detail: st
   return out
 
 
-def _adams_ring_arcs(front: bool, w_slow: float, w_fast: float, pal: ThemePalette, detail: str) -> str:
+def _adams_ring_arcs(front: bool, w_slow: float, w_fast: float, pal: ThemePalette, detail: str, ids: SvgIds | None = None, umbra_d: str = "") -> str:
   hero = detail in ("hero", "full")
   if not hero:
     return ""
@@ -553,7 +559,15 @@ def _adams_ring_arcs(front: bool, w_slow: float, w_fast: float, pal: ThemePalett
                 'd="M0 -1.3 Q.1 -.1 1 0 Q.1 .1 0 1.3 Q-.1 .1 -1 0 Q-.1 -.1 0 -1.3"/>',
             )
         )
-  return group("rotate(-10)", "".join(out))
+  inner_svg = "".join(out)
+  if umbra_d and ids is not None and inner_svg:
+    side_prefix = f"{ids.prefix}{'afront_' if front else 'aback_'}"
+    r_defs, flt_id, _ = ring_shadow_filter(
+        umbra_d, pal, SvgIds(side_prefix),
+        bounds=(-310, -90, 620, 180), blur_std=4.5,
+    )
+    return group("rotate(-10)", f'<defs>{r_defs}</defs><g filter="url(#{flt_id})">{inner_svg}</g>')
+  return group("rotate(-10)", inner_svg)
 
 
 def _triton_plume(f: float, w: float, pal: ThemePalette, ids: SvgIds) -> str:
@@ -659,7 +673,7 @@ def _neptune_moon_map(name: str, rot: float, pal: ThemePalette) -> str:
   return "".join(m.ink)
 
 
-def _render_moon(idx: int, spec, w_fast: float, f_fast: float, pal: ThemePalette, ids: SvgIds, sc: float = 1.0, illumination: str = "") -> str:
+def _render_moon(idx: int, spec, w_fast: float, f_fast: float, pal: ThemePalette, ids: SvgIds, sc: float = 1.0, illumination: str = "", coverage: float = 0.0) -> str:
   if sc <= 0:
     return ""
   x, y, r, a, ovec, kind, name = spec
@@ -696,6 +710,9 @@ def _render_moon(idx: int, spec, w_fast: float, f_fast: float, pal: ThemePalette
         + oval(0, 0.35, f"{1.2 * vg:.2f}", f"{0.5 * vg:.2f}", pal.catchlight, 0.96),
     )
   plume = _triton_plume(f_fast, w_fast, pal, ids) if name == "triton" else ""
+  dim_op = 1.0 - 0.55 * max(0.0, min(1.0, coverage))
+  if plume and dim_op < 0.999:
+    plume = f'<g opacity="{dim_op:.3f}">{plume}</g>'
   rim_id = ids.i(f"rim{idx}")
   mid = ids.i(f"m{idx}")
   rim_g = (
@@ -782,12 +799,11 @@ class NeptuneWallpaper(PlanetWallpaper):
     ball_id = ids.i("ball")
     p = render_cut_grad(palette, ids)
     c_url = ids.url("cut")
-    back_arcs = _adams_ring_arcs(False, w_slow, w_fast, palette, d_key)
-    front_arcs = _adams_ring_arcs(True, w_slow, w_fast, palette, d_key)
+    ring_umbra = Sun(sun.angle + 10.0, sun.elevation).ring_umbra_d(0.22, 1.0, max_r=300) if hero else ""
+    back_arcs = _adams_ring_arcs(False, w_slow, w_fast, palette, d_key, ids=ids, umbra_d=ring_umbra)
+    front_arcs = _adams_ring_arcs(True, w_slow, w_fast, palette, d_key, ids=ids, umbra_d=ring_umbra)
 
-    sa = radians(sun.angle)
-    fx = round(76.0 * sun.lateral * cos(sa), 1)
-    fy = round(76.0 * sun.lateral * sin(sa), 1)
+    fx, fy = subsolar_focus(sun, 76.0)
     inner = f'<clipPath id="{ball_id}"><circle r="{RADIUS}"/></clipPath><g clip-path="url(#{ball_id})">'
     inner += oval(0, 0, RADIUS + 3, RADIUS + 3, palette.ink)
     inner += (
@@ -798,17 +814,9 @@ class NeptuneWallpaper(PlanetWallpaper):
         "</radialGradient>"
         + oval(0, 0, RADIUS, RADIUS, ids.url("nhaze"))
     )
-    inner += "".join(_neptune_current(i, w_slow, w_fast, c_url, palette, d_key) for i in range(len(ORRERY_BELTS)))
-    inner += _great_dark_spot(w_slow, w_fast, palette, ids, d_key)
+    inner += "".join(_neptune_current(i, w_slow, w_fast, c_url, palette, d_key, sun=sun) for i in range(len(ORRERY_BELTS)))
+    inner += _great_dark_spot(w_slow, w_fast, palette, ids, d_key, sun=sun)
     inner += _scooter_and_ds2(w_slow, w_fast, palette, d_key)
-    if hero:
-      rim_op = 0.50 + 0.12 * sin(w_fast)
-      inner += group(
-          f"rotate({sun.angle:.2f})",
-          f'<circle r="{RADIUS - 2}" fill="none" stroke="{palette.ice}" stroke-width="3.6" '
-          f'stroke-dasharray="250 1200" stroke-dashoffset="-125" stroke-linecap="round" stroke-opacity="{rim_op:.3f}"/>',
-      )
-    inner += limb_shading_svg(RADIUS, palette, ids, "limb", max_op=0.62, sun=sun)
     inner += illumination + "</g>"
     return p + back_arcs + inner + limb_outline(palette) + front_arcs
 
@@ -820,12 +828,16 @@ class NeptuneWallpaper(PlanetWallpaper):
       anim: dict | None = None,
       id_prefix: str = "",
       moon_lights: list[str] | None = None,
+      moon_coverages: list[float] | None = None,
   ) -> str:
     ids = SvgIds(id_prefix)
     w_fast = tau * f_fast / FAST_FRAMES
     return "".join(
-        _render_moon(i, m, w_fast, f_fast, palette, ids, 1.0 if anim is None else anim["sprites"][i],
-                     moon_lights[i] if moon_lights else "")
+        _render_moon(
+            i, m, w_fast, f_fast, palette, ids, 1.0 if anim is None else anim["sprites"][i],
+            moon_lights[i] if moon_lights else "",
+            moon_coverages[i] if moon_coverages else 0.0,
+        )
         for i, m in enumerate(MOONS)
     )
 

@@ -12,7 +12,7 @@ from statistics import median
 from ..base import FAST_FRAMES, FPS, RADIUS, PlanetWallpaper
 from ..geometry import CX, CY, ORBITS, ROLL_DEG, SYSTEM_FRAMES, View, planet_position, project_3d
 from ..orbits import SCALES, orbital_phase, positions, render_globe
-from ..lighting import moon_light
+from ..lighting import moon_light, shadow_ink
 from ..intro import orrery_intro_params
 from ..svg import (
     CANVAS_H, CANVAS_W, OUT_H, OUT_W, SvgIds, contour, grad, group, oval, path, pts_d,
@@ -331,6 +331,8 @@ def _moons(
     return layers, shadows
   view = View(*parent, planet.axial_tilt_deg)
   sun = view.sun()
+  oblate = getattr(planet, "oblate", 1.0)
+  sh_col = shadow_ink(p)
   points = positions(planet, moon_phase)
   for i, pose, radius in MOONS[planet.slug]:
     x, y, size, _, (dx, vx, dy, vy) = pose[:5]
@@ -339,13 +341,30 @@ def _moons(
     y += dy*(1-cos(wobble)) + vy*sin(wobble)
     u, v, depth = points[i]
     mx, my, mz = view.project(points[i])
-    shadow, coverage = sun.eclipse(u, v, depth, radius, p.ink)
+    shadow, coverage = sun.eclipse(
+        u, v, depth, radius, sh_col,
+        ids=SvgIds(f"p{planet.index}_msh{i}_"), oblate=oblate, detail="orrery",
+    )
     shadows += shadow
-    light = moon_light(view.sun(points[i]), coverage, p, steps=10)
+    _, u_m, v_m = sun.moon_eclipse_info(u, v, depth, radius)
+    light = moon_light(
+        view.sun(points[i]),
+        coverage,
+        p,
+        ids=SvgIds(f"p{planet.index}_ml{i}_"),
+        eclipse_info=(u_m, v_m, radius),
+        blood_moon=(planet.slug == "earth"),
+        detail="orrery",
+    )
     mult = [0.0] * planet.companion_count
     mult[i] = 1.0
     ids = SvgIds(f"p{planet.index}_m{i}_")
-    lighting = {"illumination": light} if planet.slug == "earth" else {"moon_lights": [light]*len(mult)}
+    if planet.slug == "earth":
+      lighting = {"illumination": light}
+    elif planet.slug in ("jupiter", "saturn", "neptune"):
+      lighting = {"moon_lights": [light]*len(mult), "moon_coverages": [coverage]*len(mult)}
+    else:
+      lighting = {"moon_lights": [light]*len(mult)}
     art = render_shared_defs(p, ids) + planet.render_companions(
         f_fast, p, anim={"sprites": mult}, id_prefix=ids.prefix, **lighting)
     pose_svg = group(

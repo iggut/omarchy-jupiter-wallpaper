@@ -20,9 +20,8 @@ from pathlib import Path
 
 from ..base import FAST_FRAMES, LOOP_FRAMES, RADIUS, PlanetWallpaper
 from ..geometry import SYSTEM_FRAMES
-from ..lighting import Sun
+from ..lighting import Sun, subsolar_focus
 from ..orbits import orbit_frame
-from ..surface import limb_shading_svg
 from ..svg import SvgIds, group, oval, path, pts_d, render_cut_grad
 from ..theme import ThemePalette, mix
 
@@ -316,9 +315,7 @@ class VenusWallpaper(PlanetWallpaper):
     base_hi = mix(palette.sun_core, palette.gold, 0.42)
     base_mid = mix(palette.gold, palette.peach, 0.48)
     base_lo = mix(palette.peach, palette.ridge_dark, 0.34)
-    sa = radians(sun.angle)
-    fx = round(74.0 * sun.lateral * cos(sa), 1)
-    fy = round(74.0 * sun.lateral * sin(sa), 1)
+    fx, fy = subsolar_focus(sun, 74.0)
     inner = f'<clipPath id="{ball_id}"><circle r="{RADIUS}"/></clipPath><g clip-path="url(#{ball_id})">'
     inner += oval(0, 0, RADIUS + 3, RADIUS + 3, base_lo)
     inner += (
@@ -332,16 +329,6 @@ class VenusWallpaper(PlanetWallpaper):
     inner += "".join(_venus_current(i, w_slow, c_url, palette, d_key) for i in range(len(VENUS_BELTS)))
     inner += _polar_collar_dipole(-182.0, 0.25, w_slow, w_fast, c_url, palette, d_key, south=False)
     inner += _polar_collar_dipole(184.0, 0.23, w_slow, w_fast, c_url, palette, d_key, south=True)
-    if hero:
-      rim_op = _q(0.56 + 0.12 * sin(w_fast))
-      inner += group(
-          f"rotate({sun.angle:.2f})",
-          f'<circle r="{RADIUS - 4}" fill="none" stroke="{palette.gold}" stroke-width="9" '
-          f'stroke-dasharray="280 1200" stroke-dashoffset="-140" stroke-linecap="round" stroke-opacity="{_q(rim_op * 0.42)}"/>'
-          f'<circle r="{RADIUS - 2}" fill="none" stroke="{palette.sun_core}" stroke-width="4" '
-          f'stroke-dasharray="260 1200" stroke-dashoffset="-130" stroke-linecap="round" stroke-opacity="{rim_op}"/>',
-      )
-    inner += limb_shading_svg(RADIUS, palette, ids, "limb", max_op=0.56, sun=sun)
     return p + inner + "</g>"
 
   def draw_frame(self, f_fast, f_slow, palette, anim=None):

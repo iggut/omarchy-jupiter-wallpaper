@@ -88,15 +88,23 @@ def _paper_wave_svg(
   edge_d = "M" + " ".join(f"{x:.1f},{y:.1f}" for x, y in curve)
   if bottom:
     poly = curve + [(CANVAS_W + 40, CANVAS_H + 40), (-40, CANVAS_H + 40)]
-    shadow_d = "M" + " ".join(f"{x:.1f},{y - 4:.1f}" for x, y in curve)
+    shadow_passes = (
+        (-7.0, 20.0, edge_sh_op * 0.24),
+        (-4.5, 11.0, edge_sh_op * 0.44),
+        (-2.0, 4.5, edge_sh_op * 0.70),
+    )
   else:
     poly = [(-40, -40), (CANVAS_W + 40, -40)] + list(reversed(curve))
-    shadow_d = "M" + " ".join(f"{x:.1f},{y + 5:.1f}" for x, y in curve)
-  return (
-      strokes(shadow_d, edge_sh, 11.0, edge_sh_op)
-      + path(pts_d(poly), fill)
-      + strokes(edge_d, edge_hi, 1.55, edge_hi_op)
+    shadow_passes = (
+        (8.0, 20.0, edge_sh_op * 0.24),
+        (5.5, 11.0, edge_sh_op * 0.44),
+        (2.5, 4.5, edge_sh_op * 0.70),
+    )
+  sh_svg = "".join(
+      strokes("M" + " ".join(f"{x:.1f},{y + dy:.1f}" for x, y in curve), edge_sh, sw, op)
+      for dy, sw, op in shadow_passes
   )
+  return sh_svg + path(pts_d(poly), fill) + strokes(edge_d, edge_hi, 1.55, edge_hi_op)
 
 
 def render_outer_backdrop(
@@ -287,15 +295,17 @@ def render_inner_astrolabe(
       f'<stop offset=".86" stop-color="{mix(p.sky_end, accent, 0.20)}" stop-opacity="{0.11 if is_dark else 0.08}"/>'
       f'<stop offset="1" stop-color="{p.void}" stop-opacity="0"/>'
       "</radialGradient>"
-      f'<radialGradient id="{drop_id}" gradientUnits="userSpaceOnUse" cx="{cx + 6}" cy="{cy + 10}" r="336">'
-      f'<stop offset=".84" stop-color="{p.ink}" stop-opacity="{0.38 if is_dark else 0.18}"/>'
-      f'<stop offset=".95" stop-color="{p.ink}" stop-opacity="{0.13 if is_dark else 0.06}"/>'
+      f'<radialGradient id="{drop_id}" gradientUnits="userSpaceOnUse" cx="{cx + 5}" cy="{cy + 9}" r="342">'
+      f'<stop offset=".80" stop-color="{p.ink}" stop-opacity="{0.42 if is_dark else 0.20}"/>'
+      f'<stop offset=".86" stop-color="{p.ink}" stop-opacity="{0.26 if is_dark else 0.12}"/>'
+      f'<stop offset=".91" stop-color="{p.ink}" stop-opacity="{0.13 if is_dark else 0.06}"/>'
+      f'<stop offset=".96" stop-color="{p.ink}" stop-opacity="{0.04 if is_dark else 0.02}"/>'
       f'<stop offset="1" stop-color="{p.ink}" stop-opacity="0"/>'
       "</radialGradient>"
   )
   disc_backing = (
       oval(cx, cy, 394, 394, f"url(#{halo_id})")
-      + oval(cx + 6, cy + 10, 336, 336, f"url(#{drop_id})")
+      + oval(cx + 5, cy + 9, 342, 342, f"url(#{drop_id})")
   )
   if anim is not None:
     disc_s = max(0.0, float(anim.get("disc", 1.0)))

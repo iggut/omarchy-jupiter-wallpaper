@@ -14,7 +14,7 @@ from math import atan2, ceil, copysign, cos, exp, hypot, pi, radians, sin, sqrt,
 from pathlib import Path
 
 from ..base import FAST_FRAMES, LOOP_FRAMES, RADIUS, PlanetWallpaper
-from ..lighting import Sun
+from ..lighting import Sun, render_planet_lighting, ring_shadow_filter, shadow_ink, subsolar_focus
 from ..geometry import SYSTEM_FRAMES
 from ..orbits import limb_outline, orbit_frame
 from ..intro import back_out, default_intro_params
@@ -25,6 +25,14 @@ from ..theme import ThemePalette, mix
 OBLATE = 0.92
 POLAR_RY = RADIUS * OBLATE  # 204.24
 RING_RY_RATIO = 0.255
+SATURN_RING_SHADOW_BANDS = (
+    (244, 258, 0.20),
+    (259.5, 274, 0.28),
+    (275, 331, 0.80),
+    (345, 372, 0.56),
+    (375.5, 381.5, 0.44),
+    (383.5, 385.5, 0.32),
+)
 
 # Storm center in Saturn's oblate local coords
 STORM_CX = -74.0
@@ -390,7 +398,7 @@ def _dragon_storm_wake(cx: float, cy: float, w_fast: float, pal: ThemePalette, c
   return res
 
 
-def _saturn_oval_storm(w_fast: float, cut_url: str, pal: ThemePalette, ids: SvgIds, detail: str) -> str:
+def _saturn_oval_storm(w_fast: float, cut_url: str, pal: ThemePalette, ids: SvgIds, detail: str, sun: Sun = Sun(-35, .55)) -> str:
   """Jupiter-GRS-inspired Dragon Storm eddy with fishtail wake, 3 rolls & 7 ribbons."""
   hero = detail in ("hero", "full")
   sx, sy = _storm_drift(w_fast)
@@ -459,12 +467,13 @@ def _saturn_oval_storm(w_fast: float, cut_url: str, pal: ThemePalette, ids: SvgI
       lb.append(spt(t, r + h))
     res += path(pts_d(la + lb[::-1]), col, op * env)
 
-  # Crisp upper-right sunlit rim highlight crescent on the storm dome
+  # Crisp sunlit rim highlight crescent on the storm dome aligned to live sunlight
   if hero:
+    sa = radians(sun.angle)
     hl, hr = [], []
     for j in range(21):
       u = j / 20.0
-      t = -1.65 + 1.55 * u
+      t = sa - 0.78 + 1.56 * u
       h = 1.7 * sin(pi * u) ** 1.1
       hl.append((cx + (27.5 + h) * cos(t), cy + (12.4 + h * 0.45) * sin(t)))
       hr.append((cx + (27.5 - h) * cos(t), cy + (12.4 - h * 0.45) * sin(t)))
@@ -530,16 +539,14 @@ def _saturn_rings(
   )
 
   outer_border = strokes(_ring_arc(392, start, end, steps), pal.ink, 3, .68)
-  lit_parts = [_ring_band(ri, ro, front, col, op, steps) for ri, ro, col, op in band_specs]
-  dark_huygens = ""
-  dark_f_ring = ""
+  base_parts = [_ring_band(ri, ro, front, col, op, steps) for ri, ro, col, op in band_specs]
+  spec_parts: list[str] = []
 
   if hero:
     huygens_arc = _ring_arc(336.5, start, end, 68)
-    lit_parts.append(strokes(huygens_arc, pal.gold, 0.85, 0.32))
-    dark_huygens = strokes(huygens_arc, mix(pal.ink, pal.gold, 0.14), 0.85, 0.32)
+    base_parts.append(strokes(huygens_arc, pal.gold, 0.85, 0.32))
 
-    # Fine concentric ringlet micro-structure across C, B & A rings
+    # Fine concentric ringlet micro-structure across C, B & A rings (preserved inside shadow!)
     ringlets = (
         (258.5, pal.gold, 0.6, 0.24),
         (275, pal.cut_highlight, 1.2, 0.48),
@@ -555,7 +562,7 @@ def _saturn_rings(
         (372, pal.blush_bright, 0.9, 0.44),
     )
     for rx, col, sw, op in ringlets:
-      lit_parts.append(strokes(_ring_arc(rx, start, end, 72), col, sw, op))
+      base_parts.append(strokes(_ring_arc(rx, start, end, 72), col, sw, op))
 
     # Faint azimuthal B-ring spokes revolving cleanly on the 16s slow clock
     for k in range(3):
@@ -572,7 +579,7 @@ def _saturn_rings(
           (328 * cos(a1 + 0.025), 328 * RING_RY_RATIO * sin(a1 + 0.025)),
           (278 * cos(a1), 278 * RING_RY_RATIO * sin(a1)),
       ]
-      lit_parts.append(path(pts_d(spoke), pal.cut_highlight, 0.17 * fade))
+      spec_parts.append(path(pts_d(spoke), pal.cut_highlight, 0.17 * fade))
 
     # Keplerian azimuthal wave-crest shimmer arcs gliding continuously around B & A rings
     def _kepler_arcs(n_arcs: int, rx0: float, rx1: float, span: float, rate: float, col: str, op_max: float) -> None:
@@ -603,7 +610,7 @@ def _saturn_rings(
             hw = 0.5 * (rx1 - rx0) * env
             outer_a.append(((mid + hw) * cos(t), (mid + hw) * RING_RY_RATIO * sin(t)))
             inner_a.append(((mid - hw) * cos(t), (mid - hw) * RING_RY_RATIO * sin(t)))
-          lit_parts.append(path(pts_d(outer_a + inner_a[::-1]), col, op_max))
+          spec_parts.append(path(pts_d(outer_a + inner_a[::-1]), col, op_max))
 
     # Calm symmetric Keplerian shimmer: B-ring 2-slot advance / 16 s, A-ring 1-slot advance / 16 s
     _kepler_arcs(4, 282.0, 324.0, 0.72, w_slow / 2.0, pal.ejecta_core, 0.24)
@@ -616,8 +623,7 @@ def _saturn_rings(
       fr = 390.0 + 1.6 * sin(9 * t - w_slow) + 0.8 * cos(15 * t + 2 * w_slow)
       f_pts.append((fr * cos(t), fr * RING_RY_RATIO * sin(t)))
     f_d = "M" + " ".join(f"{x:.2f},{y:.2f}" for x, y in f_pts)
-    lit_parts.append(strokes(f_d, pal.rim_light, 1.35, 0.58))
-    dark_f_ring = strokes(f_d, mix(pal.ink, pal.rim_light, 0.14), 1.35, 0.58)
+    base_parts.append(strokes(f_d, pal.rim_light, 1.35, 0.58))
 
     # 8 diamond ice-crystal glints gliding calmly along the sunlit front ring (16 s cycle)
     if front:
@@ -631,7 +637,7 @@ def _saturn_rings(
         gx, gy = r * cos(ang), r * RING_RY_RATIO * sin(ang)
         pulse = _q(sin(pi * tp) ** 1.2)
         if pulse > 0.03:
-          lit_parts.append(
+          spec_parts.append(
               group(
                   f"translate({gx:.2f} {gy:.2f}) scale({gr * pulse:.3f})",
                   f'<path fill="{pal.catchlight}" fill-opacity="{0.92 * pulse:.3f}" '
@@ -639,25 +645,23 @@ def _saturn_rings(
               )
           )
 
-  lit_svg = "".join(lit_parts)
+  base_svg = "".join(base_parts)
+  spec_svg = "".join(spec_parts)
   if shadow_d:
-    dark_parts = [_ring_band(ri, ro, front, mix(pal.ink, col, 0.14), op, steps) for ri, ro, col, op in band_specs]
-    if hero:
-      dark_parts.append(dark_huygens)
-      dark_parts.append(dark_f_ring)
-    dark_svg = "".join(dark_parts)
-    lit_clip = ids.i("front_ring_lit" if front else "back_ring_lit")
-    sh_clip = ids.i("front_ring_clip" if front else "back_ring_clip")
+    side_prefix = f"{ids.prefix}{'front_ring_' if front else 'back_ring_'}"
+    r_defs, flt_id, lit_mask_id = ring_shadow_filter(
+        shadow_d, pal, SvgIds(side_prefix),
+        bounds=(-440, -150, 880, 300),
+        blur_std=6.5 if hero else 4.2,
+    )
     svg = (
-        outer_border
-        + f'<clipPath id="{lit_clip}" clip-rule="evenodd">'
-          f'<path clip-rule="evenodd" d="M-500 -500 H500 V500 H-500 Z {shadow_d}"/></clipPath>'
-        + f'<clipPath id="{sh_clip}"><path d="{shadow_d}"/></clipPath>'
-        + f'<g clip-path="url(#{lit_clip})">{lit_svg}</g>'
-        + f'<g clip-path="url(#{sh_clip})">{dark_svg}</g>'
+        f"<defs>{r_defs}</defs>"
+        + outer_border
+        + f'<g filter="url(#{flt_id})">{base_svg}</g>'
+        + (f'<g mask="url(#{lit_mask_id})">{spec_svg}</g>' if spec_svg else "")
     )
   else:
-    svg = outer_border + lit_svg
+    svg = outer_border + base_svg + spec_svg
 
   if ring_scale != 1.0:
     return group(f"scale({ring_scale:.4f})", svg)
@@ -848,6 +852,7 @@ def _render_moon(
     ids: SvgIds,
     sc: float = 1.0,
     illumination: str = "",
+    coverage: float = 0.0,
 ) -> str:
   if sc <= 0:
     return ""
@@ -898,12 +903,14 @@ def _render_moon(
     gy = 0.72 + 0.28 * cos(2 * w_fast + idx)
 
   s = path(contour_d, d_ink)
+  cov = max(0.0, min(1.0, coverage))
+  dim_op = _q(1.0 - 0.55 * cov)
   if name == "titan":
     hz_id = ids.i("titan_haze")
     haze = (
         f'<radialGradient id="{hz_id}" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="31.0">'
-        f'<stop offset=".68" stop-color="{pal.peach}" stop-opacity=".50"/>'
-        f'<stop offset=".88" stop-color="{pal.gold}" stop-opacity=".22"/>'
+        f'<stop offset=".68" stop-color="{pal.peach}" stop-opacity="{_q(0.50 * dim_op):.3f}"/>'
+        f'<stop offset=".88" stop-color="{pal.gold}" stop-opacity="{_q(0.22 * dim_op):.3f}"/>'
         f'<stop offset="1" stop-color="{pal.gold}" stop-opacity="0"/>'
         "</radialGradient>"
         + oval(0, 0, 31.0, 31.0, f"url(#{hz_id})")
@@ -911,6 +918,8 @@ def _render_moon(
     s = haze + s
 
   plume = _enceladus_plume(f_fast, w_fast, pal, ids) if name == "enceladus" else ""
+  if plume and dim_op < 0.999:
+    plume = f'<g opacity="{dim_op:.3f}">{plume}</g>'
 
   if b:
     rim_id = ids.i(f"rim{idx}")
@@ -980,6 +989,7 @@ class SaturnWallpaper(PlanetWallpaper):
   status = "production"
   subtitle = "Silky oblate belts, swirling polar hexagon, Cassini-split rings & 9 dark-ink moons"
   axial_tilt_deg = SOLO_TILT
+  oblate = OBLATE
   loop_frames = SYSTEM_FRAMES
   moon_frames = SYSTEM_FRAMES
   surface_frames = LOOP_FRAMES
@@ -1003,6 +1013,8 @@ class SaturnWallpaper(PlanetWallpaper):
       id_prefix: str = "",
       anim: dict | None = None,
       illumination: str = "",
+      moon_shadows: str = "",
+      fast_phase: float = 0.0,
       sun: Sun = Sun(-35, .55),
   ) -> str:
     ids = SvgIds(id_prefix)
@@ -1011,22 +1023,24 @@ class SaturnWallpaper(PlanetWallpaper):
     w_slow = tau * f_slow / LOOP_FRAMES
     w_fast = tau * f_fast / FAST_FRAMES
     ball_id = ids.i("ball")
-    limb_id = ids.i("limb")
     base_id = ids.i("sat_base")
     ring_scale = 1.0 if anim is None else anim.get("rings", 1.0)
 
     defs = render_cut_grad(palette, ids)
     c_url = ids.url("cut")
 
-    globe_shadow, _ = sun.ring_shadows(RING_RY_RATIO, ring_scale, palette.ink, steps=240 if hero else 120)
-    umbra_d = sun.ring_umbra_d(RING_RY_RATIO, ring_scale, oblate=OBLATE)
+    globe_shadow, _ = sun.ring_shadows(
+        RING_RY_RATIO, ring_scale, shadow_ink(palette),
+        bands=SATURN_RING_SHADOW_BANDS, max_r=460,
+        steps=180 if hero else 96, oblate=OBLATE, ids=ids,
+        blur_std=1.9 if hero else 1.2,
+    )
+    umbra_d = sun.ring_umbra_d(RING_RY_RATIO, ring_scale, max_r=460, oblate=OBLATE)
     back_ring = _saturn_rings(False, w_slow, w_fast, palette, ids, d_key, umbra_d, ring_scale=ring_scale)
     front_ring = _saturn_rings(True, w_slow, w_fast, palette, ids, d_key, umbra_d, ring_scale=ring_scale)
 
     # Silky golden-amber champagne underpainting so Saturn reads luminous & softer than Jupiter
-    sa = radians(sun.angle)
-    fx = round(78.0 * sun.lateral * cos(sa), 1)
-    fy = round(78.0 * sun.lateral * sin(sa), 1)
+    fx, fy = subsolar_focus(sun, 78.0)
     champagne = mix(palette.gold, palette.peach, 0.46)
     umber = mix(palette.ridge_dark, palette.ink, 0.34)
     inner = f'<clipPath id="{ball_id}"><ellipse rx="{RADIUS}" ry="{POLAR_RY:.2f}"/></clipPath><g clip-path="url(#{ball_id})">'
@@ -1044,24 +1058,17 @@ class SaturnWallpaper(PlanetWallpaper):
         for i in range(len(SATURN_BELTS))
     )
     inner += _polar_hexagon(w_slow, w_fast, c_url, palette, d_key)
-    inner += rotating_cloud(_saturn_oval_storm(w_fast, c_url, palette, ids, d_key), w_slow, STORM_CX, STORM_CY)
-    if hero:
-      rim_op = _q(0.46 + 0.12 * sin(w_fast))
-      inner += group(
-          f"rotate({sun.angle:.2f})",
-          f'<ellipse rx="{RADIUS - 2}" ry="{POLAR_RY - 2:.2f}" fill="none" stroke="{palette.gold}" stroke-width="3.6" '
-          f'stroke-dasharray="260 1200" stroke-dashoffset="-130" stroke-linecap="round" stroke-opacity="{rim_op:.3f}"/>',
+    inner += rotating_cloud(_saturn_oval_storm(w_fast, c_url, palette, ids, d_key, sun=sun), w_slow, STORM_CX, STORM_CY)
+    if illumination:
+      inner += group(f"scale(1 {POLAR_RY / RADIUS:.8f})", illumination) + globe_shadow + "</g>"
+    else:
+      lighting = render_planet_lighting(
+          sun, palette, SvgIds(f"{id_prefix}lit_"),
+          slug="saturn", ry=POLAR_RY, detail=d_key,
+          cast_shadows=moon_shadows, ring_shadows=globe_shadow,
+          fast_phase=fast_phase,
       )
-    inner += (
-        f'<radialGradient id="{limb_id}" gradientUnits="userSpaceOnUse" '
-        f'cx="0" cy="0" fx="{fx}" fy="{fy}" r="{RADIUS}">'
-        f'<stop offset=".34" stop-color="{palette.ink}" stop-opacity="0"/>'
-        f'<stop offset=".82" stop-color="{palette.ink}" stop-opacity=".10"/>'
-        f'<stop offset="1" stop-color="{palette.ink}" stop-opacity=".62"/>'
-        "</radialGradient>"
-        + oval(0, 0, RADIUS, f"{POLAR_RY:.2f}", f"url(#{limb_id})")
-    )
-    inner += group(f"scale(1 {POLAR_RY / RADIUS:.8f})", illumination + globe_shadow) + "</g>"
+      inner += lighting + "</g>"
     return defs + back_ring + inner + limb_outline(palette, POLAR_RY) + front_ring
 
   def render_companions(
@@ -1073,12 +1080,16 @@ class SaturnWallpaper(PlanetWallpaper):
       id_prefix: str = "",
       illumination: str = "",
       moon_lights: list[str] | None = None,
+      moon_coverages: list[float] | None = None,
   ) -> str:
     ids = SvgIds(id_prefix)
     w_fast = tau * f_fast / FAST_FRAMES
     return "".join(
-        _render_moon(i, m, w_fast, f_fast, palette, ids, 1.0 if anim is None else anim["sprites"][i],
-              moon_lights[i] if moon_lights else illumination)
+        _render_moon(
+            i, m, w_fast, f_fast, palette, ids, 1.0 if anim is None else anim["sprites"][i],
+            moon_lights[i] if moon_lights else illumination,
+            moon_coverages[i] if moon_coverages else 0.0,
+        )
         for i, m in enumerate(MOONS)
     )
 

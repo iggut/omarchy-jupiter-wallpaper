@@ -16,7 +16,7 @@ from statistics import median_low
 import subprocess as sp
 
 from ..geometry import SYSTEM_FRAMES, surface_frame
-from ..lighting import Sun
+from ..lighting import Sun, shadow_ink, subsolar_focus
 from ..orbits import SCALES, orbit_frame
 from ..base import FAST_FRAMES, LOOP_FRAMES, RADIUS, PlanetWallpaper
 from ..svg import SvgIds, grad, group, oval, path, pts_d, strokes
@@ -404,9 +404,12 @@ def _juno_polar_crown(w_slow: float, w_fast: float, pal: ThemePalette, detail: s
   return out
 
 
-def _southern_ovals(w_slow: float, w_fast: float, cut_url: str, pal: ThemePalette, detail: str) -> str:
+def _southern_ovals(w_slow: float, w_fast: float, cut_url: str, pal: ThemePalette, detail: str, sun: Sun = Sun(-35, .55)) -> str:
   """Southern temperate Oval BA (Red Spot Jr.) and String-of-Pearls anticyclones."""
   hero = detail in ("hero", "full")
+  sa = radians(sun.angle)
+  sh_dx, sh_dy = -2.2 * cos(sa), -2.2 * sin(sa)
+  sh_op = 0.24 + 0.14 * max(0.0, sun.elevation)
   cx = -64.0 + 1.6 * sin(w_fast + 1.2)
   cy = 104.0 + 0.4 * cos(2 * w_fast)
   n = 64 if hero else 24
@@ -418,7 +421,7 @@ def _southern_ovals(w_slow: float, w_fast: float, cut_url: str, pal: ThemePalett
     collar_pts.append((cx + 24.0 * wob * cos(t), cy + 10.5 * wob * sin(t)))
     dome_pts.append((cx + 18.5 * wob * cos(t), cy + 8.0 * wob * sin(t)))
   out = (
-      oval(f"{cx - 1.5:.2f}", f"{cy + 2.2:.2f}", 28, 12.5, pal.ink, 0.38)
+      oval(f"{cx + sh_dx:.2f}", f"{cy + sh_dy:.2f}", 28, 12.5, pal.ink, _q(sh_op))
       + path(pts_d(collar_pts), cut_url, 0.74)
       + path(pts_d(collar_pts), pal.blush_bright, 0.36)
       + path(pts_d(dome_pts), mix(pal.storm_rim, pal.peach, 0.45), 0.92)
@@ -445,7 +448,7 @@ def _southern_ovals(w_slow: float, w_fast: float, cut_url: str, pal: ThemePalett
     hl, hr = [], []
     for j in range(17):
       u = j / 16.0
-      t = -1.65 + 1.55 * u
+      t = sa - 0.78 + 1.56 * u
       h = 1.25 * (sin(pi * u) ** 1.1)
       hl.append((cx + (17.8 + h) * cos(t), cy + (7.7 + h * 0.43) * sin(t)))
       hr.append((cx + (17.8 - h) * cos(t), cy + (7.7 - h * 0.43) * sin(t)))
@@ -459,7 +462,7 @@ def _southern_ovals(w_slow: float, w_fast: float, cut_url: str, pal: ThemePalett
       (16.0 + 1.2 * sin(w_fast + 2.4), 122.0, 10.5, 4.6, pal.blush_bright),
   ):
     pearl = (
-        oval(f"{px - 0.8:.2f}", f"{py + 1.5:.2f}", f"{rx + 2.0:.2f}", f"{ry + 1.1:.2f}", pal.ink, 0.34)
+        oval(f"{px + 0.7 * sh_dx:.2f}", f"{py + 0.7 * sh_dy:.2f}", f"{rx + 2.0:.2f}", f"{ry + 1.1:.2f}", pal.ink, _q(0.88 * sh_op))
         + oval(f"{px:.2f}", f"{py:.2f}", f"{rx:.2f}", f"{ry:.2f}", col, 0.86)
         + oval(f"{px + 0.8:.2f}", f"{py - 0.5:.2f}", f"{rx * 0.48:.2f}", f"{ry * 0.46:.2f}", pal.gold, 0.52)
     )
@@ -468,29 +471,15 @@ def _southern_ovals(w_slow: float, w_fast: float, cut_url: str, pal: ThemePalett
 
 
 def _atmosphere(w: float, color: str, storm_phase: float, pal: ThemePalette, ids: SvgIds, detail: str, orbit: float = 0, sun: Sun = Sun(-35, .55)) -> str:
-  d = pal.ink
+  del ids
   extras = _juno_polar_crown(w, storm_phase, pal, detail, south=False)
   extras += _juno_polar_crown(w, storm_phase, pal, detail, south=True)
   bands = "".join(
       _current(i, (w + turns * orbit) % tau, color, storm_phase, pal, detail)
       for i, turns in enumerate(JET_TURN_OFFSETS)
   )
-  extras += _southern_ovals(w, storm_phase, color, pal, detail)
-  limb_id = ids.i("limb")
-  sa = radians(sun.angle)
-  fx = round(84.0 * sun.lateral * cos(sa), 1)
-  fy = round(84.0 * sun.lateral * sin(sa), 1)
-  return (
-      bands
-      + extras
-      + f'<radialGradient id="{limb_id}" gradientUnits="userSpaceOnUse" '
-      f'cx="0" cy="0" fx="{fx}" fy="{fy}" r="{RADIUS}">'
-      f'<stop offset=".32" stop-color="{d}" stop-opacity="0"/>'
-      f'<stop offset=".80" stop-color="{d}" stop-opacity=".14"/>'
-      f'<stop offset="1" stop-color="{d}" stop-opacity=".68"/>'
-      "</radialGradient>"
-      + oval(0, 0, RADIUS, RADIUS, f"url(#{limb_id})")
-  )
+  extras += _southern_ovals(w, storm_phase, color, pal, detail, sun=sun)
+  return bands + extras
 
 
 def _minor_terrain(i: int, rot: float, pal: ThemePalette) -> str:
@@ -714,7 +703,7 @@ def _callisto_map(m: SurfaceMap, pal: ThemePalette) -> str:
   return "".join(m.ink)
 
 
-def _moon(i: int, x: float, y: float, r: float, a: float, o, w: float, f: float, pal: ThemePalette, ids: SvgIds, sc: float = 1, illumination: str = "") -> str:
+def _moon(i: int, x: float, y: float, r: float, a: float, o, w: float, f: float, pal: ThemePalette, ids: SvgIds, sc: float = 1, illumination: str = "", coverage: float = 0.0) -> str:
   if sc <= 0:
     return ""
   d_ink = pal.ink
@@ -808,7 +797,8 @@ def _moon(i: int, x: float, y: float, r: float, a: float, o, w: float, f: float,
       pop = 0.95 * sin(pi * tp) ** 0.7
       scol = (pal.plume_core, pal.peach, pal.gold, pal.lava)[k % 4]
       pg += f'<circle cx="{px:.2f}" cy="{py:.2f}" r="{pr:.2f}" fill="{scol}" fill-opacity="{pop:.2f}"/>'
-    plume = group("rotate(-38) translate(0 -22.2)", pg)
+    plume_dim = _q(1.0 - 0.55 * max(0.0, min(1.0, coverage)))
+    plume = group("rotate(-38) translate(0 -22.2)", f'<g opacity="{plume_dim:.3f}">{pg}</g>' if plume_dim < 0.999 else pg)
   elif i == 2:
     b = _europa_map(SurfaceMap(rot, 0.66, radius=24, ink=d_ink, ejecta_core=pal.ejecta_core), pal)
   elif i == 8:
@@ -1106,8 +1096,7 @@ class JupiterWallpaper(PlanetWallpaper):
     jbase_hi = mix(mix(palette.ink, palette.mauve, 0.34), palette.ridge_dark, 0.28)
     jbase_mid = mix(palette.ink, palette.cut_shadow, 0.18)
     sa = radians(sun.angle)
-    fx = round(80.0 * sun.lateral * cos(sa), 1)
-    fy = round(80.0 * sun.lateral * sin(sa), 1)
+    fx, fy = subsolar_focus(sun, 80.0)
     inner = f'<clipPath id="{ball_id}"><circle r="{RADIUS}"/></clipPath><g clip-path="url(#{ball_id})">'
     inner += oval(0, 0, RADIUS + 3, RADIUS + 3, palette.ink)
     inner += (
@@ -1133,16 +1122,22 @@ class JupiterWallpaper(PlanetWallpaper):
       grs_id = ids.i("grs")
       grsshade_id = ids.i("grsshade")
       grsrim_id = ids.i("grsrim")
+      scx = round(66 + 24 * cos(sa), 1)
+      scy = round(44 + 14 * sin(sa), 1)
+      rx0 = round(66 - 26 * cos(sa), 1)
+      ry0 = round(44 - 22 * sin(sa), 1)
+      rx1 = round(66 + 28 * cos(sa), 1)
+      ry1 = round(44 + 22 * sin(sa), 1)
       st += f'<clipPath id="{grsring_id}"><path d="{ring_d}"/></clipPath>'
       st += f'<clipPath id="{grs_id}"><path transform="{ef}" d="{bd}"/></clipPath>'
       st += (
-          f'<radialGradient id="{grsshade_id}" gradientUnits="userSpaceOnUse" cx="86" cy="30" r="64">'
+          f'<radialGradient id="{grsshade_id}" gradientUnits="userSpaceOnUse" cx="{scx}" cy="{scy}" r="64">'
           f'<stop offset=".35" stop-color="{palette.storm_shade}" stop-opacity="0"/>'
-          f'<stop offset="1" stop-color="{palette.storm_shade}" stop-opacity=".6"/>'
+          f'<stop offset="1" stop-color="{palette.storm_shade}" stop-opacity=".58"/>'
           "</radialGradient>"
       )
       st += (
-          f'<linearGradient id="{grsrim_id}" gradientUnits="userSpaceOnUse" x1="40" y1="66" x2="94" y2="22">'
+          f'<linearGradient id="{grsrim_id}" gradientUnits="userSpaceOnUse" x1="{rx0}" y1="{ry0}" x2="{rx1}" y2="{ry1}">'
           f'<stop offset="0" stop-color="{palette.storm_rim}" stop-opacity="0"/>'
           f'<stop offset=".55" stop-color="{palette.storm_rim}" stop-opacity="0"/>'
           f'<stop offset="1" stop-color="{palette.storm_rim}" stop-opacity=".95"/>'
@@ -1166,7 +1161,9 @@ class JupiterWallpaper(PlanetWallpaper):
         wake_d = pts_d(wt + wb[::-1])
         wake_svg = path(wake_d, c_url, 0.56) + path(wake_d, palette.storm_rim, 0.24)
       sx, sy = storm_drift(w)
-      shadow = oval(f"{64 + sx:.2f}", f"{47 + sy:.2f}", 66, 35, palette.ink, 0.36)
+      sh_dx, sh_dy = -3.0 * cos(sa), -3.0 * sin(sa)
+      sh_op = _q(0.20 + 0.14 * max(0.0, sun.elevation))
+      shadow = oval(f"{66 + sx + sh_dx:.2f}", f"{44 + sy + sh_dy:.2f}", 66, 35, shadow_ink(palette), sh_op)
       st_tr = f"translate({sx:.3f} {sy:.3f}) translate(66 44) rotate(33.7) scale(.934 1) rotate(-33.7) translate(-66 -44)"
       if anim is not None:
         st_tr += f" translate(66 44) scale({storm_sc:.4f}) translate(-66 -44)"
@@ -1174,21 +1171,15 @@ class JupiterWallpaper(PlanetWallpaper):
       inner += rotating_cloud(storm, rotation, 66, 44)
 
     jglow_id = ids.i("jglow")
+    jglow_vis = _q(max(0.0, min(1.0, (sun.elevation + 0.25) / 0.85)))
     inner += (
         f'<radialGradient id="{jglow_id}" gradientUnits="userSpaceOnUse" cx="{fx}" cy="{fy}" r="248">'
-        f'<stop offset="0" stop-color="{palette.sun_core}" stop-opacity=".24"/>'
-        f'<stop offset=".52" stop-color="{palette.peach}" stop-opacity=".09"/>'
+        f'<stop offset="0" stop-color="{palette.sun_core}" stop-opacity="{_q(0.22 * jglow_vis):.3f}"/>'
+        f'<stop offset=".52" stop-color="{palette.peach}" stop-opacity="{_q(0.08 * jglow_vis):.3f}"/>'
         f'<stop offset="1" stop-color="{palette.peach}" stop-opacity="0"/>'
         "</radialGradient>"
         + oval(0, 0, RADIUS, RADIUS, ids.url("jglow"))
     )
-    if hero:
-      rim_op = _q(0.46 + 0.12 * sin(w))
-      inner += group(
-          f"rotate({sun.angle:.2f})",
-          f'<circle r="{RADIUS - 2}" fill="none" stroke="{palette.blush_bright}" stroke-width="3.8" '
-          f'stroke-dasharray="280 1200" stroke-dashoffset="-140" stroke-linecap="round" stroke-opacity="{rim_op:.3f}"/>',
-      )
 
     return p + inner + "</g>"
 
@@ -1201,12 +1192,16 @@ class JupiterWallpaper(PlanetWallpaper):
       id_prefix: str = "",
       illumination: str = "",
       moon_lights: list[str] | None = None,
+      moon_coverages: list[float] | None = None,
   ) -> str:
     ids = SvgIds(id_prefix)
     w = tau * f_fast / FAST_FRAMES
     return "".join(
-        _moon(i, *m, w, f_fast, palette, ids, 1 if anim is None else anim["sprites"][i],
-              moon_lights[i] if moon_lights else illumination)
+        _moon(
+            i, *m, w, f_fast, palette, ids, 1 if anim is None else anim["sprites"][i],
+            moon_lights[i] if moon_lights else illumination,
+            moon_coverages[i] if moon_coverages else 0.0,
+        )
         for i, m in enumerate(MOONS)
     )
 
@@ -1267,9 +1262,12 @@ class JupiterWallpaper(PlanetWallpaper):
       for k in range(0, self.loop_frames, FAST_FRAMES):
         nearby = median_low(change(k + j) for j in range(-5, 6) if j)
         step = change(k)
-        expected = nearby + (offset if k in keyframes else 0.0)
-        if expected <= 0 or not 0.8 <= step / expected <= 1.2:
-          raise ValueError(f"{label} hesitates or jumps at frame {k} ({step:.3f} vs {expected:.3f})")
+        # An I-frame can add an upward quantization bump (up to offset), but a
+        # clean night-side keyframe must not be flagged as hesitating against a
+        # bright-side offset.
+        hi = nearby + (offset if k in keyframes else 0.0)
+        if nearby <= 0 or step < 0.8 * nearby or step > 1.2 * hi:
+          raise ValueError(f"{label} hesitates or jumps at frame {k} ({step:.3f} vs {nearby:.3f}..{hi:.3f})")
 
     check_region(eye, "Eye")
     check_region(collar, "Collar")

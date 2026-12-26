@@ -5,7 +5,7 @@ from typing import NamedTuple
 
 from .backdrop import render_inner_astrolabe, render_outer_backdrop
 from .base import FAST_FRAMES, RADIUS
-from .lighting import _planet_light, moon_light
+from .lighting import moon_light, render_planet_lighting, shadow_ink
 from .geometry import SYSTEM_FRAMES, View, surface_frame
 from .svg import SvgIds, group, render_medallion_frame
 
@@ -181,18 +181,33 @@ def positions(planet, phase):
 
 def render_globe(planet, fast, frame, palette, sun, shadows, *, detail="hero", anim=None, id_prefix=""):
   """Draw the same local artwork before either composition scales it."""
-  light = _planet_light(sun.angle, sun.elevation, palette, steps=64 if detail == "hero" else 28) + shadows
+  w_fast = tau * (fast % FAST_FRAMES) / FAST_FRAMES
+  ry = RADIUS * getattr(planet, "oblate", 1.0)
+  lit_ids = SvgIds(f"{id_prefix}lit_")
   options = {"sun": sun}
   if planet.slug == "mercury":
     options["solar_lighting"] = True
   if planet.slug == "jupiter":
     options["orbit_phase"] = tau * (frame % SYSTEM_FRAMES) / SYSTEM_FRAMES
-  # Ringed planets insert the limb between the globe and foreground rings.
-  if planet.slug in ("saturn", "uranus", "neptune"):
-    options["illumination"] = light
+  # Ringed planets place the limb outline between the globe and foreground rings.
+  if planet.slug in ("saturn", "uranus"):
+    options["moon_shadows"] = shadows
+    options["fast_phase"] = w_fast
+    light = ""
+  elif planet.slug == "neptune":
+    options["illumination"] = render_planet_lighting(
+        sun, palette, lit_ids, slug="neptune", ry=ry, detail=detail,
+        cast_shadows=shadows, fast_phase=w_fast,
+    )
     light = ""
   else:
-    light += limb_outline(palette)
+    light = (
+        render_planet_lighting(
+            sun, palette, lit_ids, slug=planet.slug, ry=ry, detail=detail,
+            cast_shadows=shadows, fast_phase=w_fast,
+        )
+        + limb_outline(palette, ry)
+    )
   body = planet.render_body(fast, surface_frame(planet, frame), palette,
                             detail=detail, id_prefix=id_prefix, anim=anim, **options)
   return body + light
@@ -216,6 +231,8 @@ def orbit_frame(planet, poses, fast, slow, palette, anim, *, backdrop="", tail=N
         palette, "", "", "", disc_scale=disc, outer_bg_svg=outer_bg, inner_bg_svg=inner_bg,
     )
   scale = SCALES[planet.slug]
+  oblate = getattr(planet, "oblate", 1.0)
+  sh_col = shadow_ink(palette)
   shadows = ""
   layers = []
   w = tau * fast / FAST_FRAMES
@@ -228,13 +245,30 @@ def orbit_frame(planet, poses, fast, slow, palette, anim, *, backdrop="", tail=N
     # Cancel the old portrait's bob so the eclipse and artwork use one centre.
     px += u*(1-cos(w)) + v*sin(w)
     py += h*(1-cos(w)) + j*sin(w)
-    shadow, coverage = sun.eclipse(x, y, z, size*pop/scale, palette.ink)
+    m_r = size * pop / scale
+    shadow, coverage = sun.eclipse(
+        x, y, z, m_r, sh_col, ids=SvgIds(f"msh{i}_"), oblate=oblate, detail="hero",
+    )
     shadows += shadow
+    _, u_m, v_m = sun.moon_eclipse_info(x, y, z, m_r)
     sprites = [0.] * len(poses)
     sprites[i] = pop
-    face = moon_light(view.sun(points[i]), coverage, palette)
+    face = moon_light(
+        view.sun(points[i]),
+        coverage,
+        palette,
+        ids=SvgIds(f"ml{i}_"),
+        eclipse_info=(u_m, v_m, m_r),
+        blood_moon=(planet.slug == "earth"),
+        detail="hero",
+    )
     if planet.slug == "earth":
       portrait = planet.render_companions(fast, palette, anim={"sprites": sprites}, illumination=face)
+    elif planet.slug in ("jupiter", "saturn", "neptune"):
+      portrait = planet.render_companions(
+          fast, palette, anim={"sprites": sprites},
+          moon_lights=[face]*len(poses), moon_coverages=[coverage]*len(poses),
+      )
     else:
       portrait = planet.render_companions(fast, palette, anim={"sprites": sprites}, moon_lights=[face]*len(poses))
     transform = f"translate({x:.4f} {y:.4f}) scale({1/scale:.6f}) translate({-px:.5f} {-py:.5f})"

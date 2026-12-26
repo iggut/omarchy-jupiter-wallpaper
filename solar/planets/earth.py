@@ -17,14 +17,14 @@ Features (matching Jupiter's flat-cutout + dry-brush standard):
 
 from __future__ import annotations
 
-from math import cos, pi, radians, sin, tau
+from math import cos, hypot, pi, radians, sin, tau
 from pathlib import Path
 
 from ..base import FAST_FRAMES, LOOP_FRAMES, RADIUS, PlanetWallpaper
 from ..geometry import SYSTEM_FRAMES
-from ..lighting import Sun
+from ..lighting import Sun, subsolar_focus
 from ..orbits import orbit_frame
-from ..surface import SphereSurface, SurfaceMap, limb_shading_svg, render_eye_pair
+from ..surface import SphereSurface, SurfaceMap, render_eye_pair
 from ..svg import SvgIds, group, oval, path, pts_d, render_cut_grad, strokes
 from ..theme import ThemePalette, mix
 
@@ -211,8 +211,30 @@ def _earth_surface(w_slow: float, pal: ThemePalette, detail: str, sun: Sun) -> s
   return "".join(m.ink)
 
 
+def _cloud_shadow_offset(m: SphereSurface, lon_deg: float, lat_deg: float, sun: Sun, scale: float = 2.6) -> tuple[float, float, float]:
+  """Return tangent-plane (dlo, dla, day_fade) pushing cloud shadows away from live sunlight."""
+  cx, cy, cz = m.project(lon_deg, lat_deg)
+  if cz < 0.04:
+    return 0.0, 0.0, 0.0
+  sa = radians(sun.angle)
+  sx_l = cos(sa) * sun.lateral
+  sy_l = sin(sa) * sun.lateral
+  nl = (cx * sx_l + cy * sy_l) / RADIUS + cz * sun.elevation
+  day = max(0.0, min(1.0, (nl + 0.05) / 0.35))
+  if day <= 0.02:
+    return 0.0, 0.0, 0.0
+  _, east, north = m._tangent_basis(lon_deg, lat_deg)
+  re = m._rot_vec(*east)
+  rn = m._rot_vec(*north)
+  de = -(re[0] * cos(sa) + re[1] * sin(sa))
+  dn = -(rn[0] * cos(sa) + rn[1] * sin(sa))
+  mag = hypot(de, dn) or 1.0
+  clat = max(0.3, cos(radians(lat_deg)))
+  return scale * (de / mag) / clat, scale * (dn / mag), day
+
+
 def _cloud_comma_arc(lon0_deg: float, lat_deg: float, span_deg: float, half_w: float, curve_deg: float, w_slow: float, pal: ThemePalette, detail: str, sun: Sun) -> str:
-  """Lush curved flat-cutout frontal cloud bank with soft cast shadow and trailing wisps."""
+  """Lush curved flat-cutout frontal cloud bank with sun-aligned cast shadow and trailing wisps."""
   hero = detail == "hero"
   sa = radians(sun.angle)
   m = SphereSurface(w_slow, radius=RADIUS, ink=pal.ink, ejecta_core=pal.ejecta_core, axial_pitch_deg=18.0, sun_dir=(cos(sa), sin(sa)))
@@ -221,18 +243,19 @@ def _cloud_comma_arc(lon0_deg: float, lat_deg: float, span_deg: float, half_w: f
   sh_knots = []
   wisp_a = []
   wisp_b = []
+  sh_dlo, sh_dla, sh_day = _cloud_shadow_offset(m, lon0_deg + 0.5 * span_deg, lat_deg + 0.5 * curve_deg, sun, 2.7)
   for j in range(n):
     u = j / (n - 1)
     lo = lon0_deg + span_deg * u
     la = lat_deg + curve_deg * sin(pi * u) + 2.4 * sin(u * 5.0 + lon0_deg * 0.05)
     knots.append((lo, la))
-    sh_knots.append((lo - 1.8, la - 2.2))
+    sh_knots.append((lo + sh_dlo, la + sh_dla))
     if 0.14 <= u <= 0.82:
       wisp_a.append((lo - 3.5, la + 4.2 + 1.1 * cos(u * 4.5)))
     if 0.28 <= u <= 0.94:
       wisp_b.append((lo + 4.5, la - 3.6 + 1.2 * sin(u * 4.8)))
-  if hero:
-    m.line(sh_knots, half_w * 1.55, pal.ink, 0.16, steps=4)
+  if hero and sh_day > 0.02:
+    m.line(sh_knots, half_w * 1.48, pal.ink, 0.16 * sh_day, steps=4)
   # Soft layered cloud billow puffs + sunlit ribbon crest
   m.line(knots, half_w * 1.48, pal.frost, 0.36, steps=4)
   if hero:
@@ -257,8 +280,10 @@ def _spiral_cyclone(lon0_deg: float, lat_deg: float, deg_r: float, w_slow: float
     return ""
   fade = min(1.0, (cz - 0.04) / 0.22)
   clat = max(0.3, cos(radians(lat_deg)))
-  # Soft cloud shield base & subtle ocean drop shadow
-  m.dab(lon0_deg - 1.6, lat_deg - 1.8, deg_r * 1.12, pal.ink, 0.20 * fade, rough=0.15)
+  # Soft cloud shield base & sun-aligned ocean drop shadow
+  sh_dlo, sh_dla, sh_day = _cloud_shadow_offset(m, lon0_deg, lat_deg, sun, 2.4)
+  if sh_day > 0.02:
+    m.dab(lon0_deg + sh_dlo, lat_deg + sh_dla, deg_r * 1.10, pal.ink, 0.18 * fade * sh_day, rough=0.15)
   m.dab(lon0_deg, lat_deg, deg_r * 1.02, pal.frost, 0.40 * fade, rough=0.16)
   # Sweeping organic frontal comma tail feeding into the eyewall
   tail_knots = [
@@ -412,8 +437,7 @@ class EarthWallpaper(PlanetWallpaper):
     ball_id = ids.i("ball")
     p = render_cut_grad(palette, ids)
     sa = radians(sun.angle)
-    fx = round(84.0 * sun.lateral * cos(sa), 1)
-    fy = round(84.0 * sun.lateral * sin(sa), 1)
+    fx, fy = subsolar_focus(sun, 84.0)
     inner = f'<clipPath id="{ball_id}"><circle r="{RADIUS}"/></clipPath><g clip-path="url(#{ball_id})">'
     inner += oval(0, 0, RADIUS + 3, RADIUS + 3, palette.ink)
     inner += (
@@ -423,13 +447,23 @@ class EarthWallpaper(PlanetWallpaper):
         f'<stop offset="1" stop-color="{palette.ink}" stop-opacity=".44"/>'
         "</radialGradient>"
         + oval(0, 0, RADIUS, RADIUS, ids.url("ocean"))
-        + f'<radialGradient id="{ids.i("sunglint")}" gradientUnits="userSpaceOnUse" cx="{round(fx * 0.96, 1)}" cy="{round(fy * 0.96, 1)}" r="118">'
-        f'<stop offset="0" stop-color="{palette.catchlight}" stop-opacity=".30"/>'
-        f'<stop offset=".45" stop-color="{palette.ice}" stop-opacity=".14"/>'
-        f'<stop offset="1" stop-color="{palette.ice}" stop-opacity="0"/>'
-        "</radialGradient>"
-        + oval(0, 0, RADIUS, RADIUS, ids.url("sunglint"))
     )
+    # Specular ocean sunglint positioned at half-vector H = normalize(L + V); vanishes when backlit.
+    glint_vis = max(0.0, min(1.0, (sun.elevation + 0.12) / 0.55))
+    if glint_vis > 0.01:
+      lx, ly, lz = sun.lateral * cos(sa), sun.lateral * sin(sa), sun.elevation
+      hx_v, hy_v, hz_v = lx, ly, lz + 1.0
+      hm = max(1e-6, (hx_v * hx_v + hy_v * hy_v + hz_v * hz_v) ** 0.5)
+      gx_f = round(RADIUS * hx_v / hm, 1)
+      gy_f = round(RADIUS * hy_v / hm, 1)
+      inner += (
+          f'<radialGradient id="{ids.i("sunglint")}" gradientUnits="userSpaceOnUse" cx="{gx_f}" cy="{gy_f}" r="112">'
+          f'<stop offset="0" stop-color="{palette.catchlight}" stop-opacity="{_q(0.28 * glint_vis):.3f}"/>'
+          f'<stop offset=".45" stop-color="{palette.ice}" stop-opacity="{_q(0.13 * glint_vis):.3f}"/>'
+          f'<stop offset="1" stop-color="{palette.ice}" stop-opacity="0"/>'
+          "</radialGradient>"
+          + oval(0, 0, RADIUS, RADIUS, ids.url("sunglint"))
+      )
     inner += _earth_surface(w_slow, palette, d_key, sun)
 
     cloud_specs = (
@@ -452,15 +486,8 @@ class EarthWallpaper(PlanetWallpaper):
     if hero:
       inner += _spiral_cyclone(-42, 20, 12.2, w_slow, palette, 0.4, sun)
       inner += _spiral_cyclone(138, 22, 10.8, w_slow, palette, 2.6, sun)
-      # Rayleigh atmospheric blue scattering limb glow aligned to sunlight
-      limb_op = _q(0.64 + 0.12 * sin(w_fast))
-      inner += f'<circle r="{RADIUS - 2}" fill="none" stroke="{palette.ice}" stroke-width="4.2" stroke-opacity="0.52"/>'
-      inner += group(
-          f"rotate({sun.angle:.2f})",
-          f'<circle r="{RADIUS - 2.5}" fill="none" stroke="{palette.catchlight}" stroke-width="4.8" '
-          f'stroke-dasharray="250 1200" stroke-dashoffset="-125" stroke-linecap="round" stroke-opacity="{_q(limb_op * 0.65)}"/>',
-      )
-    inner += limb_shading_svg(RADIUS, palette, ids, "limb", max_op=0.62, sun=sun)
+      # Subtle atmospheric Rayleigh envelope hugging the planet disc.
+      inner += f'<circle r="{RADIUS - 2}" fill="none" stroke="{palette.ice}" stroke-width="3.6" stroke-opacity="0.26"/>'
     return p + inner + "</g>"
 
   def render_companions(
