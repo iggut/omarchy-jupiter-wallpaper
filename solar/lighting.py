@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from math import acos, atan2, cos, hypot, pi, radians, sin, sqrt, tau
 
 from .base import RADIUS
-from .svg import SvgIds, group, oval, path, pts_d
+from .svg import SvgIds, group, path, pts_d
 from .theme import ThemePalette, mix
 
 _R_EXT = 360.0
@@ -32,6 +32,14 @@ def _clamp(v: float, lo: float = 0.0, hi: float = 1.0) -> float:
 def shadow_ink(palette: ThemePalette) -> str:
   """Return a palette-harmonized shadow color for dark and light themes."""
   return palette.ink if palette.mode == "dark" else mix(palette.ink, palette.cut_shadow, 0.22)
+
+
+def ring_edges(inner: float, outer: float, angle: float, widening: float = 0.) -> tuple[float, float]:
+  """Use the same radial profile for the visible ring and its cast shadow."""
+  if not widening:
+    return inner, outer
+  extra = widening * (.5 + .5*cos(angle))
+  return inner - .35*extra, outer + extra
 
 
 def subsolar_focus(sun: Sun, reach: float) -> tuple[float, float]:
@@ -192,24 +200,56 @@ def sunlit_rim_svg(
     out += path(pts_d(outer + inner[::-1]), color, op)
 
   # Subtle cool separation rim on the far night limb during backlit dark-mode phases.
-  if hero and palette is not None and palette.mode == "dark" and el < 0.1:
+  if palette is not None and palette.mode == "dark" and el < 0.1:
     back_t = _clamp((0.1 - el) / 0.8)
     sep_col = mix(palette.cut_shadow, palette.periwinkle, 0.45)
     r_x = RADIUS - 1.4
     r_y = ry - 1.4 * (ry / RADIUS)
     y_ratio = ry / RADIUS
     anti = radians(sun.angle + 180.0)
-    half_d = 52.0
+    half_d = 52.0 if hero else 58.0
+    rim_w = 1.8 if hero else 3.2
+    rim_op = 0.11 if hero else 0.18
     outer, inner = [], []
     for j in range(29):
       u = j / 28.0
       ang = anti + radians(-half_d + 2.0 * half_d * u)
-      hw = 1.8 * (sin(pi * u) ** 1.4)
+      hw = rim_w * (sin(pi * u) ** 1.4)
       ca, sn = cos(ang), sin(ang)
       outer.append((r_x * ca, r_y * sn))
       inner.append(((r_x - hw) * ca, (r_y - hw * y_ratio) * sn))
-    out += path(pts_d(outer + inner[::-1]), sep_col, _q(0.11 * back_t))
+    out += path(pts_d(outer + inner[::-1]), sep_col, _q(rim_op * back_t))
   return out
+
+
+def _halftone(
+    sun: Sun, ids: SvgIds, ink: str, rx: float, ry: float, *,
+    pitch: float, levels: tuple[float, float], blur: float = 14., extent: int = 300,
+) -> tuple[str, str]:
+  """Keep a staggered print grid in body coordinates. Only its curved mask turns with the Sun."""
+  hi, lo = (_terminator_region(level, sun.elevation, radius=rx, r_ext=1.2*extent) for level in levels)
+  if not hi or hi == lo:
+    return "", ""
+  band = f'<path fill="white" d="{hi}"/>' + (f'<path fill="black" d="{lo}"/>' if lo else "")
+  band = group(f"rotate({_q(sun.angle):.5f})", band)
+  if ry != rx:
+    band = group(f"scale(1 {ry/rx:.8f})", band)
+  bounds = f'x="{-extent}" y="{-extent}" width="{2*extent}" height="{2*extent}"'
+  defs = (
+      f'<filter id="{ids.i("twi_blur")}" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB" '
+      f'{bounds}><feGaussianBlur stdDeviation="{blur:g}"/></filter>'
+      f'<mask id="{ids.i("twi_mask")}" maskUnits="userSpaceOnUse" {bounds}>'
+      f'<rect {bounds} fill="black"/><g filter="{ids.url("twi_blur")}">{band}</g></mask>'
+      f'<pattern id="{ids.i("halftone")}" patternUnits="userSpaceOnUse" width="10" height="10" '
+      f'patternTransform="scale({pitch:.8f})" fill="{ink}">'
+      '<circle cx="2.5" cy="2.5" r="1.6"/><circle cx="7.5" cy="7.5" r="1.6"/>'
+      '</pattern>'
+  )
+  dots = (
+      f'<ellipse rx="{rx}" ry="{ry:.2f}" fill="{ids.url("halftone")}" '
+      f'fill-opacity=".28" mask="{ids.url("twi_mask")}"/>'
+  )
+  return defs, dots
 
 
 def render_planet_lighting(
@@ -220,6 +260,7 @@ def render_planet_lighting(
     slug: str = "",
     ry: float = RADIUS,
     detail: str = "hero",
+    screen_scale: float = 1.,
     cast_shadows: str = "",
     ring_shadows: str = "",
     fast_phase: float = 0.0,
@@ -276,31 +317,20 @@ def render_planet_lighting(
     term_inner = group(f"scale(1 {oblate_scale:.8f})", term_inner)
   term_svg = f'<g filter="url(#{term_fid})">{term_inner}</g>'
 
-  # 3. Delicate atmospheric twilight scattering strictly along the terminator.
+  # 3. The print screen stays put while the twilight band sweeps across it.
+  # The atmospheric tint and the ink use the same moving band.
   twi_svg = ""
-  if hero and not prof.airless and prof.twilight_attr:
-    d_hi = _terminator_region(0.20, sun.elevation)
-    d_lo = _terminator_region(-0.14, sun.elevation)
-    if d_hi and d_hi != d_lo:
-      twi_fid = ids.i("twi_blur")
-      twi_mid = ids.i("twi_mask")
-      band_paths = f'<path fill="white" d="{d_hi}"/>' + (f'<path fill="black" d="{d_lo}"/>' if d_lo else "")
-      band_inner = group(f"rotate({_q(sun.angle):.5f})", band_paths)
-      if abs(oblate_scale - 1.0) > 1e-6:
-        band_inner = group(f"scale(1 {oblate_scale:.8f})", band_inner)
-      defs += (
-          f'<filter id="{twi_fid}" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB" '
-          f'x="-300" y="-300" width="600" height="600"><feGaussianBlur stdDeviation="14"/></filter>'
-          f'<mask id="{twi_mid}" maskUnits="userSpaceOnUse" x="-300" y="-300" width="600" height="600">'
-          f'<rect x="-300" y="-300" width="600" height="600" fill="black"/>'
-          f'<g filter="url(#{twi_fid})">{band_inner}</g>'
-          "</mask>"
-      )
-      twi_col = getattr(palette, prof.twilight_attr)
-      twi_svg = (
-          f'<ellipse rx="{RADIUS}" ry="{ry:.2f}" fill="{twi_col}" '
-          f'fill-opacity="{prof.twilight_op:.3f}" mask="url(#{twi_mid})"/>'
-      )
+  screen_defs, dots = _halftone(
+      sun, ids, sh_col, RADIUS, ry, pitch=1. if hero else .4 / screen_scale,
+      levels=(.13, -.09) if prof.airless else (.20, -.14),
+  )
+  defs += screen_defs
+  if dots and hero and prof.twilight_attr:
+    twi_col = getattr(palette, prof.twilight_attr)
+    twi_svg = (
+        f'<ellipse rx="{RADIUS}" ry="{ry:.2f}" fill="{twi_col}" '
+        f'fill-opacity="{prof.twilight_op:.3f}" mask="{ids.url("twi_mask")}"/>'
+    )
 
   # 4. Daylight-masked cast shadows (moon transits + ring shadows) inside the unified group.
   cast_bundle = (ring_shadows or "") + (cast_shadows or "")
@@ -341,7 +371,7 @@ def render_planet_lighting(
 
   clip_id = ids.i("lit_clip")
   defs += f'<clipPath id="{clip_id}"><ellipse rx="{RADIUS}" ry="{ry:.2f}"/></clipPath>'
-  unified_shadows = f'<g opacity="{night_op:.3f}">{term_svg}{masked_casts}</g>'
+  unified_shadows = f'<g opacity="{night_op:.3f}">{term_svg}{dots}{masked_casts}</g>'
   return f'<defs>{defs}</defs><g clip-path="url(#{clip_id})">{limb_svg}{twi_svg}{unified_shadows}{rim_svg}</g>'
 
 
@@ -393,6 +423,7 @@ def ring_shadow_filter(
   mblur_id = ids.i("rsh_mblur")
   lit_mask_id = ids.i("rsh_lit_mask")
   defs = (
+      f'<path id="{msh_id}" d="{umbra_d}"/>'
       f'<path id="{sh_id}" d="{umbra_d}" fill="{sh_col}" fill-opacity="{op:.3f}"/>'
       f'<filter id="{flt_id}" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB" '
       f'x="{bx:.0f}" y="{by:.0f}" width="{bw:.0f}" height="{bh:.0f}">'
@@ -400,7 +431,6 @@ def ring_shadow_filter(
       f'<feGaussianBlur in="raw" stdDeviation="{blur_std:.2f}" result="blur"/>'
       f'<feComposite in="blur" in2="SourceGraphic" operator="atop"/>'
       "</filter>"
-      f'<path id="{msh_id}" d="{umbra_d}" fill="black"/>'
       f'<filter id="{mblur_id}" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB" '
       f'x="{bx:.0f}" y="{by:.0f}" width="{bw:.0f}" height="{bh:.0f}">'
       f'<feGaussianBlur stdDeviation="{blur_std:.2f}"/>'
@@ -408,7 +438,7 @@ def ring_shadow_filter(
       f'<mask id="{lit_mask_id}" maskUnits="userSpaceOnUse" '
       f'x="{bx:.0f}" y="{by:.0f}" width="{bw:.0f}" height="{bh:.0f}">'
       f'<rect x="{bx:.0f}" y="{by:.0f}" width="{bw:.0f}" height="{bh:.0f}" fill="white"/>'
-      f'<use href="#{msh_id}" filter="url(#{mblur_id})"/>'
+      f'<use href="#{msh_id}" fill="black" filter="url(#{mblur_id})"/>'
       "</mask>"
   )
   return defs, flt_id, lit_mask_id
@@ -599,7 +629,8 @@ class Sun:
       body += f'<path fill="{ink}" d="{d_umb}" filter="url(#{fid_umb})"/>'
     return f"<defs>{defs}</defs>{body}", 0.0
 
-  def ring_umbra_d(self, ratio: float, scale: float, *, max_r: float = 460, oblate: float = 1.0) -> str:
+  def ring_umbra_d(self, ratio: float, scale: float, *, max_r: float = 460, oblate: float = 1.0,
+                   steps: int = 180) -> str:
     """Return the antisolar planet shadow polygon on the ring plane, closed inside the globe."""
     if scale <= 0:
       return ""
@@ -615,8 +646,8 @@ class Sun:
       det_eff = determinant
     bearing = atan2(-sy, -sx)
     points = []
-    for i in range(181):
-      t = pi * (i / 180.0 - 0.5)
+    for i in range(steps + 1):
+      t = pi * (i / steps - 0.5)
       r = min(max_r, RADIUS / (scale * max(1e-6, hypot(sin(t), det_eff * cos(t)))))
       points.append((r * cos(t + bearing), ratio * r * sin(t + bearing)))
     # Close smoothly inside the opaque globe so penumbra blur never softens inner ring edges.
@@ -638,6 +669,7 @@ class Sun:
       oblate: float = 1.0,
       ids: SvgIds | None = None,
       blur_std: float = 2.0,
+      refine_edges: bool = False,
   ) -> tuple[str, str]:
     """Project ring bands onto the oblate/spherical globe via exact 3D ray-ellipsoid intersection."""
     if scale <= 0:
@@ -668,23 +700,45 @@ class Sun:
         return (px - s * Lx, py - s * Ly, pz - s * Lz)
 
       parts: list[str] = []
-      for r_in, r_out, op in ring_bands:
+      for r_in, r_out, op, *widening in ring_bands:
         if op <= 0.0:
           continue
-        ri, ro = r_in * scale, r_out * scale
         outer_pts: list[tuple[float, float]] = []
         inner_pts: list[tuple[float, float]] = []
         band_paths: list[str] = []
-        for k in range(steps + 1):
-          th = tau * k / steps
-          hi = hit(ri, th)
-          ho = hit(ro, th)
-          oki = hi is not None and hi[2] >= 0.0
-          oko = ho is not None and ho[2] >= 0.0
+        def sample(th):
+          ri, ro = ring_edges(r_in, r_out, th, *widening)
+          ri, ro = ri * scale, ro * scale
+          hi, ho = hit(ri, th), hit(ro, th)
+          visible = (hi is not None and hi[2] >= 0., ho is not None and ho[2] >= 0.)
+          return th, ri, ro, hi, ho, visible
+
+        def between(left, right, depth):
+          # Close a grazing shadow where each edge actually vanishes. A
+          # uniform azimuth step can span tens of pixels at tangency.
+          if depth and left[-1] != right[-1]:
+            mid = sample((left[0] + right[0]) * .5)
+            yield from between(left, mid, depth - 1)
+            yield from between(mid, right, depth - 1)
+          else:
+            yield right
+
+        def samples():
+          previous = sample(0.)
+          yield previous
+          for k in range(1, steps + 1):
+            current = sample(tau * k / steps)
+            if refine_edges and current[-1] != previous[-1]:
+              yield from between(previous, current, 14)
+            else:
+              yield current
+            previous = current
+
+        for th, ri, ro, hi, ho, (oki, oko) in samples():
           if oki or oko:
             def refine_r(r_good: float, r_bad: float, p_good):
               lo_r, hi_r, best = r_good, r_bad, p_good
-              for _ in range(10):
+              for _ in range(18 if refine_edges else 10):
                 mr = 0.5 * (lo_r + hi_r)
                 hm = hit(mr, th)
                 if hm is not None and hm[2] >= 0.0:
@@ -718,6 +772,23 @@ class Sun:
     return globe, (path(umbra_d, ink, 0.84) if umbra_d else "")
 
 
+# Projected surface normal dot Sun direction, cumulative shadow opacity.
+MOON_TIERS = ((.90, .05), (.72, .13), (.50, .21), (.26, .32), (.12, .44), (0., .67), (-.12, 1.))
+
+
+def daylight_bands(sun: Sun, ink: str, tiers=MOON_TIERS) -> str:
+  """Shade a radius-24 body. Composite nested caps to reach each target opacity."""
+  layers = []
+  prev = 0.
+  for level, target in tiers:
+    d = _terminator_region(level, sun.elevation, radius=24., r_ext=48.)
+    if d:
+      op = (target - prev) / (1. - prev)
+      layers.append(f'<path fill="{ink}" fill-opacity="{op:.4f}" d="{d}"/>')
+    prev = target
+  return group(f"rotate({_q(sun.angle):.5f})", "".join(layers))
+
+
 def moon_light(
     sun: Sun,
     coverage: float,
@@ -727,32 +798,32 @@ def moon_light(
     ids: SvgIds | None = None,
     eclipse_info: tuple[float, float, float] | None = None,
     blood_moon: bool = False,
+    screen_radius: float = 24.,
     detail: str = "hero",
 ) -> str:
-  """Zero-banding moon shading with curved planetary eclipse shadow and sunlit rim."""
+  """Shade the moon in local coordinates, using its projected SVG radius for the dot spacing."""
   del steps
   ids = ids or SvgIds("ml_")
   hero = detail in ("hero", "full")
-  r_m = 26.0
+  r_m = 24.0
   r_ext = 48.0
   sh_col = shadow_ink(palette)
 
-  tiers = ((0.26, 0.10), (0.12, 0.30), (0.00, 0.62), (-0.12, 1.00))
   sigma = 2.4 if hero else 1.6
   fid = ids.i("mterm")
   defs = (
       f'<filter id="{fid}" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB" '
       f'x="-48" y="-48" width="96" height="96"><feGaussianBlur stdDeviation="{sigma:.2f}"/></filter>'
   )
-  layers: list[str] = []
-  prev = 0.0
-  for lvl, target in tiers:
-    d = _terminator_region(lvl, sun.elevation, radius=r_m, r_ext=r_ext)
-    op = (target - prev) / (1.0 - prev)
-    if d:
-      layers.append(f'<path fill="{sh_col}" fill-opacity="{op:.4f}" d="{d}"/>')
-    prev = target
-  term_svg = f'<g filter="url(#{fid})">{group(f"rotate({_q(sun.angle):.5f})", "".join(layers))}</g>'
+  term_svg = f'<g filter="url(#{fid})">{daylight_bands(sun, sh_col)}</g>'
+
+  # Sprites are drawn at radius 24. Give the smallest moons a five-pixel
+  # repeat at 4K and let larger moons carry a little more of the print grain.
+  pitch = max(.32, 6. / max(screen_radius, .1))
+  screen_defs, dots = _halftone(
+      sun, ids, sh_col, r_m, r_m, pitch=pitch, levels=(.24, -.12), blur=1.6, extent=36,
+  )
+  defs += screen_defs
 
   ecl_svg = ""
   blood_svg = ""
@@ -762,10 +833,10 @@ def moon_light(
     if cov >= 0.999 or eclipse_info is None:
       ecl_svg = f'<circle r="{r_ext:.1f}" fill="{sh_col}" fill-opacity="{1.0 if cov >= 0.999 else cov:.3f}"/>'
       if blood_moon:
-        blood_svg = f'<circle r="{r_m:.1f}" fill="{blood_col}" fill-opacity="{0.24 * cov:.3f}"/>'
+        blood_svg = f'<circle r="{r_m + 2:.1f}" fill="{blood_col}" fill-opacity="{0.24 * cov:.3f}"/>'
     else:
       u_off, v_off, moon_r = eclipse_info
-      sc_m = 24.0 / max(1e-3, moon_r)
+      sc_m = r_m / max(1e-3, moon_r)
       dist = max(1e-6, hypot(u_off, v_off))
       r_u = RADIUS * sc_m
       gx, gy = u_off * sun.elevation, v_off
@@ -773,7 +844,7 @@ def moon_light(
       if gn < 1e-4:
         ecl_svg = f'<circle r="{r_ext:.1f}" fill="{sh_col}" fill-opacity="{cov:.3f}"/>'
         if blood_moon:
-          blood_svg = f'<circle r="{r_m:.1f}" fill="{blood_col}" fill-opacity="{0.24 * cov:.3f}"/>'
+          blood_svg = f'<circle r="{r_m + 2:.1f}" fill="{blood_col}" fill-opacity="{0.24 * cov:.3f}"/>'
       else:
         d_edge = r_u - dist * sc_m
         cx_s = -(gx / gn) * (r_u - d_edge)
@@ -796,25 +867,26 @@ def moon_light(
 
   # Sunlit crescent rim highlight on the moon (dims naturally into eclipse).
   rim_svg = ""
-  if hero and cov < 0.98:
+  if cov < 0.98:
     el = sun.elevation
     t_vis = _clamp((0.95 - el) / 1.45) * (1.0 - cov)
     if t_vis > 0.04:
       half_deg = 48.0 + 36.0 * _clamp((0.25 - el) / 1.15)
       sa = radians(sun.angle)
+      rim = r_m - .8
       outer, inner = [], []
       for j in range(25):
         u = j / 24.0
         ang = sa + radians(-half_deg + 2.0 * half_deg * u)
         hw = 2.0 * (sin(pi * u) ** 1.3)
         ca, sn = cos(ang), sin(ang)
-        outer.append((24.2 * ca, 24.2 * sn))
-        inner.append(((24.2 - hw) * ca, (24.2 - hw) * sn))
+        outer.append((rim * ca, rim * sn))
+        inner.append(((rim - hw) * ca, (rim - hw) * sn))
       rim_svg = path(pts_d(outer + inner[::-1]), palette.rim_light, _q(0.55 * t_vis))
 
   max_op = 0.72 if palette.mode == "dark" else 0.54
   return (
       f"<defs>{defs}</defs>"
-      f'<g opacity="{max_op:.3f}">{term_svg}{ecl_svg}</g>'
+      f'<g opacity="{max_op:.3f}">{term_svg}{dots}{ecl_svg}</g>'
       f"{blood_svg}{rim_svg}"
   )

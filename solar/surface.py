@@ -3,13 +3,10 @@
 from __future__ import annotations
 
 from math import atan2, copysign, cos, hypot, pi, radians, sin, sqrt, tau
-from typing import TYPE_CHECKING
 
 from .base import RADIUS
 from .svg import SvgIds, contour, group, oval, path, pts_d, strokes, weather
-
-if TYPE_CHECKING:
-  from .theme import ThemePalette
+from .theme import ThemePalette, mix
 
 
 class SurfaceMap:
@@ -219,6 +216,56 @@ def render_eye_pair(
   return group(f"rotate({tilt_deg} 0 -0.8)", halos + eyes)
 
 
+def moon_ground(
+    contour_d: str, gradient_id: str, palette: ThemePalette, tint: str, strength: float = .40,
+) -> str:
+  """Keep some midtone under the terrain so dark dots show on the ink base.
+
+  A gradient fitted to the silhouette darkens towards the limb, including
+  irregular rocks. The directional light and eclipse go over the finished face.
+  """
+  ink = palette.ink
+  return (
+      f'<radialGradient id="{gradient_id}" r=".5">'
+      f'<stop offset="0" stop-color="{mix(ink, tint, strength)}"/>'
+      f'<stop offset=".6" stop-color="{mix(ink, tint, .83*strength)}"/>'
+      f'<stop offset=".88" stop-color="{mix(ink, tint, .48*strength)}"/>'
+      f'<stop offset="1" stop-color="{ink}"/></radialGradient>'
+      + path(contour_d, f"url(#{gradient_id})")
+  )
+
+
+def moon_terrain(
+    contour_d: str, terrain: str, idx: int, angle: float,
+    palette: ThemePalette, ids: SvgIds, *, illuminated: bool,
+) -> str:
+  """Clip the map and its ink edge, leaving the clip available for shadows over the eyes."""
+  clip_id = ids.i(f"m{idx}")
+  rim = ""
+  if illuminated:
+    # Carry the contour across bright terrain without expanding the silhouette.
+    finish = strokes(contour_d, palette.ink, 1.35, .76)
+  else:
+    # Standalone sprites without orbital illumination use the fixed studio light.
+    rim_id = ids.i(f"rim{idx}")
+    rim = (
+        f'<linearGradient id="{rim_id}" gradientUnits="userSpaceOnUse" '
+        f'x1="-17" y1="17" x2="17" y2="-17" gradientTransform="rotate({-angle})">'
+        f'<stop offset="0" stop-color="{palette.rim_light}" stop-opacity="0"/>'
+        f'<stop offset=".55" stop-color="{palette.rim_light}" stop-opacity="0"/>'
+        f'<stop offset="1" stop-color="{palette.rim_light}" stop-opacity=".9"/>'
+        "</linearGradient>"
+    )
+    finish = (
+        group(f"rotate({-angle})", f'<rect x="-26" y="-26" width="52" height="52" fill="{ids.url("shade")}"/>')
+        + strokes(contour_d, f"url(#{rim_id})", 2.4)
+    )
+  return (
+      rim + f'<clipPath id="{clip_id}"><path d="{contour_d}"/></clipPath>'
+      f'<g clip-path="url(#{clip_id})">{terrain}{finish}</g>'
+  )
+
+
 def render_minor_stone(
     idx: int,
     x: float,
@@ -239,6 +286,7 @@ def render_minor_stone(
     tilt_deg: float,
     gaze_x: float,
     gaze_y: float,
+    ground_strength: float = .40,
     terrain_fn=None,
     plume_svg: str = "",
     illumination: str = "",
@@ -261,26 +309,10 @@ def render_minor_stone(
   else:
     rot = 6 * sin(w + idx)
 
-  s = path(contour_d, palette.ink)
+  s = moon_ground(contour_d, ids.i(f"ground{idx}"), palette, tint, ground_strength)
   terrain = terrain_fn(rot) if terrain_fn else ""
-  if terrain:
-    rim_id = ids.i(f"rim{idx}")
-    clip_id = ids.i(f"m{idx}")
-    rim_g = (
-        f'<linearGradient id="{rim_id}" gradientUnits="userSpaceOnUse" '
-        f'x1="-17" y1="17" x2="17" y2="-17" gradientTransform="rotate({-a})">'
-        f'<stop offset="0" stop-color="{palette.rim_light}" stop-opacity="0"/>'
-        f'<stop offset=".55" stop-color="{palette.rim_light}" stop-opacity="0"/>'
-        f'<stop offset="1" stop-color="{palette.rim_light}" stop-opacity=".9"/>'
-        "</linearGradient>"
-    )
-    lighting = (
-        group(f"rotate({-a})", f'<rect x="-26" y="-26" width="52" height="52" fill="{ids.url("shade")}"/>')
-        + strokes(contour_d, f"url(#{rim_id})", 2.4)
-    )
-    if illumination:
-      rim_g, lighting = "", ""
-    s += rim_g + f'<clipPath id="{clip_id}"><path d="{contour_d}"/></clipPath><g clip-path="url(#{clip_id})">{terrain}{lighting}</g>'
+  clip_id = ids.i(f"m{idx}")
+  s += moon_terrain(contour_d, terrain, idx, a, palette, ids, illuminated=bool(illumination))
 
   if plume_svg:
     s = plume_svg + s
@@ -887,6 +919,20 @@ class SphereSurface:
         self.ink_color,
         0.55 * fade,
     )
+
+
+def jet_stroke(project, knots, color: str, opacity: float, *, steps: int = 5) -> str:
+  """Ink a cloud from (along wind, across wind, half-width) control points.
+
+  Project both edges through the parent jet so a nib can curl into a vortex
+  and narrow at the horizon without drifting off the underlying cloud.
+  """
+  upper, lower = [], []
+  for u, v, width in contour(knots, steps=steps):
+    h = max(0., width)
+    upper.append(project(u, v - h))
+    lower.append(project(u, v + h))
+  return path(pts_d(upper + lower[::-1]), color, opacity)
 
 
 def rotating_cloud(svg: str, phase: float, x: float, y: float) -> str:

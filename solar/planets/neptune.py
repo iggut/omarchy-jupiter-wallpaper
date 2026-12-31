@@ -10,7 +10,7 @@ Features (matching Jupiter's flat-cutout + dry-brush standard):
   frost spiral ribbons (8 s fast clock), sunlit rim highlight, and 4 feathery
   wind-sheared companion cirrus ribbons.
 - Sculpted Scooter teardrop + wake (one circuit per turn) and swirling Dark Spot 2.
-- 4 clumpy Adams ring arcs drifting along the ring ellipse (surface clock).
+- Five faint rings with a compact group of arcs in the Adams ring.
 - 5 dark-ink grounded moons: Triton (reticulated cantaloupe terrain, scalloped
   nitrogen cap with dark streaks & billowing dark-and-icy geyser plume), boxy
   Proteus (terraced Pharos crater), Nereid, Larissa & Galatea.
@@ -18,19 +18,23 @@ Features (matching Jupiter's flat-cutout + dry-brush standard):
 
 from __future__ import annotations
 
-from math import atan2, ceil, copysign, cos, exp, hypot, pi, radians, sin, sqrt, tau
+from math import atan2, ceil, copysign, cos, exp, floor, hypot, pi, radians, sin, sqrt, tau
 from pathlib import Path
 
 from ..geometry import SYSTEM_FRAMES
-from ..lighting import Sun, ring_shadow_filter, subsolar_focus
+from ..lighting import Sun, subsolar_focus
 from ..orbits import limb_outline, orbit_frame
+from ..rings import Band, dust_rings
 from ..base import FAST_FRAMES, RADIUS, PlanetWallpaper
-from ..svg import SvgIds, group, oval, path, pts_d, render_cut_grad, strokes
-from ..surface import SurfaceMap, render_eye_pair, rotating_cloud
+from ..svg import SvgIds, group, oval, path, pts_d, render_cut_grad
+from ..surface import SurfaceMap, jet_stroke, moon_ground, moon_terrain, render_eye_pair, rotating_cloud
 from ..theme import ThemePalette, mix
 
-GDS_CX = -44.0
-GDS_CY = -18.0
+# Voyager 2's 1989 weather pattern. Project the observed southern latitudes
+# onto the disc before tilting the whole planet, in both compositions.
+GDS_CX, GDS_CY = -44.0, RADIUS * sin(radians(18))
+SCOOTER_CY = RADIUS * sin(radians(41))
+DS2_CX, DS2_CY = 54.0, RADIUS * sin(radians(53))
 
 # latitude height, half width, arc travelled per turn, phase, amplitude, wash attr
 NEPTUNE_BELTS = [
@@ -89,22 +93,6 @@ STARS = (
 
 def _gds_drift(w_fast: float) -> tuple[float, float]:
   return 2.6 * sin(w_fast), 0.65 * sin(2 * w_fast)
-
-
-def _neptune_entrain(x: float, y: float, w_fast: float) -> tuple[float, float]:
-  """Wrap Neptune's supersonic cobalt jets cleanly around the Great Dark Spot."""
-  sx, sy = _gds_drift(w_fast)
-  cx, cy = GDS_CX + sx, GDS_CY + sy
-  dx, dy = (x - cx) / 56.0, (y - cy) / 29.0
-  radius = hypot(dx, dy)
-  if radius > 2.4:
-    return x, y
-  angle = atan2(dy, dx)
-  influence = exp(-4.9 * (radius - 1.03) ** 2)
-  crest = 4 * angle + w_fast - 0.9
-  angle -= influence * (0.22 + 0.06 * sin(crest))
-  radius -= influence * (0.02 + 0.072 * cos(crest - 0.6) + 0.03 * sin(7 * angle + 2 * w_fast))
-  return cx + 56.0 * radius * cos(angle), cy + 29.0 * radius * sin(angle)
 
 
 def _major_contour(name: str) -> str:
@@ -220,6 +208,20 @@ def _neptune_current(i: int, w_slow: float, w_fast: float, cut_url: str, pal: Th
           inner.append(project(u, v + side * h))
         ink, op = (pal.frost, 0.34 + 0.40 * strength) if side < 0 else (pal.slate_2, 0.32 + 0.46 * strength)
         res += path(pts_d(outer + inner[::-1]), ink, op)
+        # Broken nib lines roll into the crests. Pull the second, shorter
+        # one out into the interleaving dark lane to show the wind shear.
+        run = rx * wind
+        edge_v = side * half
+        res += jet_stroke(project, [
+            (u0 - 1.3*run, edge_v, 0), (u0 - .3*run, edge_v, .9),
+            (u0, edge_v, 1.4), (u0 + .5*run, edge_v, 1),
+            (u0 + 2.1*run, edge_v - side, 0),
+        ], pal.ink, .50 + .30*strength, steps=14)
+        if side < 0:
+          res += jet_stroke(project, [
+              (u0 - .45*run, edge_v - 3, 0), (u0 + .25*run, edge_v - 3, .86),
+              (u0 + 1.2*run, edge_v - 5, 1.24), (u0 + 2.8*run, edge_v - 8, 0),
+          ], pal.ice, .36 + .36*strength, steps=10)
     # High-altitude bright methane-ice cirrus filaments with offset Voyager-2 cloud shadow relief
     if i in (1, 3, 5, 6, 8):
       for k in range(n_waves):
@@ -229,7 +231,7 @@ def _neptune_current(i: int, w_slow: float, w_fast: float, cut_url: str, pal: Th
           c = rho * (lon_c + wrap)
           if abs(c) > limb + step:
             continue
-          fade = 0.48 + 0.52 * cos(5.0 * lon_c_co + ph)
+          fade = 0.5 + 0.5 * cos(5.0 * lon_c_co + ph)
           sa = radians(sun.angle)
           sh_u, sh_v = -2.2 * cos(sa), -2.2 * sin(sa)
           a_pts, b_pts, sa_pts, sb_pts = [], [], [], []
@@ -244,6 +246,20 @@ def _neptune_current(i: int, w_slow: float, w_fast: float, cut_url: str, pal: Th
             sb_pts.append(project(u + sh_u, v + sh_v + h * 0.9))
           res += path(pts_d(sa_pts + sb_pts[::-1]), pal.ink, 0.26 * fade)
           res += path(pts_d(a_pts + b_pts[::-1]), pal.catchlight, 0.58 * fade)
+          # Small elevated clouds cast distinct shadows in Voyager images.
+          # Group the bright tips unevenly, with long, sheared-out tails.
+          if cos(3*lon_c_co + ph) > -.15:
+            for offset, lift, size in ((0, 5, 1), (-24, 10, .58), (18, 8, .34)):
+              u = c + offset
+              v = -half - lift + 1.5*sin(lon_c_co + ph + w_fast)
+              plume = [
+                  (u - 54*size, v + 4, 0), (u - 16*size, v + 1, 1.4*size),
+                  (u - 5*size, v, 2.8*size), (u + 3*size, v - .4, 3.4*size),
+                  (u + 15*size, v + 2.5, 0),
+              ]
+              shadow = [(x + sh_u, y + sh_v, h) for x, y, h in plume]
+              res += jet_stroke(project, shadow, pal.ink, .23 + .25*fade)
+              res += jet_stroke(project, plume, pal.catchlight, .46 + .49*fade)
     if i in (2, 4, 7):
       for k in range(n_waves):
         lon_c_co = tau * (k + 0.25) / n_waves - ph / n_waves
@@ -418,6 +434,10 @@ def _great_dark_spot(w_slow: float, w_fast: float, pal: ThemePalette, ids: SvgId
       wb.append((wx, wy + hh))
     wake_d = pts_d(wt + wb[::-1])
     wake_svg = path(wake_d, ids.url("cut"), 0.50) + path(wake_d, pal.periwinkle, 0.30)
+    wake_svg += path(
+        "M-126 -6 Q-101 2 -82 -3 T-49 -3 C-78 -6 -79 9 -126 -6Z "
+        "M-113 2 Q-87 12 -66 5 Q-86 15 -113 2Z", pal.frost, .76,
+    )
 
   ef = "scale(1 .50)"
   vortex = (
@@ -460,28 +480,25 @@ def _great_dark_spot(w_slow: float, w_fast: float, pal: ThemePalette, ids: SvgId
 
 def _scooter_and_ds2(w_slow: float, w_fast: float, pal: ThemePalette, detail: str) -> str:
   hero = detail in ("hero", "full")
-  if not hero:
-    return ""
-  out = ""
   # The Scooter: sculpted bright methane teardrop + wispy shear wake rotating along parallel
-  scooter_wake = []
   wt, wb = [], []
-  for j in range(21):
-    u = j / 20.0
+  steps = 20 if hero else 8
+  for j in range(steps + 1):
+    u = j / steps
     wx = -44.0 * (1.0 - u) + 12.0 * u
-    wy = 28.0 + 1.8 * sin(u * 5.0 - w_fast)
+    wy = 1.8 * sin(u * 5.0 - w_fast)
     hh = 5.2 * (u ** 0.7) * (1.0 - u) ** 0.45 * (1.0 + 0.2 * sin(u * 7.0))
     wt.append((wx, wy - hh))
     wb.append((wx, wy + hh))
   scooter = (
       path(pts_d(wt + wb[::-1]), pal.frost, 0.56)
-      + path("M-18,28 Q2,21 20,28 Q2,35 -18,28Z", pal.catchlight, 0.94)
+      + path("M-18,0 Q2,-7 20,0 Q2,7 -18,0Z", pal.catchlight, 0.94)
   )
-  out += rotating_cloud(scooter, w_slow, 0, 28)
+  out = rotating_cloud(group(f"translate(0 {SCOOTER_CY:.2f})", scooter), w_slow, 0, SCOOTER_CY)
 
   # Dark Spot 2 ("Wizard's Eye"): rotating synchronously with the cloud deck
-  dx, dy = 86.0 + 2.0 * sin(w_fast), 58.0 + 0.6 * cos(2 * w_fast)
-  n = 48
+  dx, dy = DS2_CX + 2.0 * sin(w_fast), DS2_CY + 0.6 * cos(2 * w_fast)
+  n = 48 if hero else 20
   ring = []
   for j in range(n):
     t = tau * j / n
@@ -503,133 +520,124 @@ def _scooter_and_ds2(w_slow: float, w_fast: float, pal: ThemePalette, detail: st
       pal.frost,
       0.88,
   )
-  out += rotating_cloud(ds2, w_slow, 86.0, 58.0)
+  out += rotating_cloud(ds2, w_slow, DS2_CX, DS2_CY)
   return out
 
 
-def _adams_ring_arcs(front: bool, w_slow: float, w_fast: float, pal: ThemePalette, detail: str, ids: SvgIds | None = None, umbra_d: str = "") -> str:
-  hero = detail in ("hero", "full")
-  if not hero:
-    return ""
-  # 4 named clumpy Adams ring arcs (Liberté, Égalité, Fraternité, Courage) orbiting smoothly one circuit per turn
-  arcs_spec = (
-      (0.18, 0.34, 1.0),
-      (0.66, 0.24, 0.86),
-      (1.12, 0.20, 0.78),
-      (3.52, 0.28, 0.82),
-  )
-  out = []
-  for idx, (offset, span, weight) in enumerate(arcs_spec):
-    az0 = (offset - w_slow) % tau
-    # Split arc cleanly across front (0..pi) vs back (pi..tau)
-    segs = []
-    for k in range(20):
-      u0, u1 = k / 20.0, (k + 1) / 20.0
-      t_mid = (az0 + span * (u0 + u1) * 0.5) % tau
-      is_f = 0.0 <= t_mid < pi
-      if is_f == front:
-        segs.append((u0, u1))
-    if not segs:
-      continue
-    # Group contiguous visible intervals
-    runs: list[list[tuple[float, float]]] = [[segs[0]]]
-    for s in segs[1:]:
-      if abs(s[0] - runs[-1][-1][1]) < 1e-6:
-        runs[-1].append(s)
-      else:
-        runs.append([s])
-    for run in runs:
-      u_lo, u_hi = run[0][0], run[-1][1]
-      top, bot = [], []
-      for j in range(17):
-        u = u_lo + (u_hi - u_lo) * (j / 16.0)
-        t = az0 + span * u
-        hh = 1.7 * weight * (sin(pi * u) ** 1.1)
-        top.append(((256.0 + hh) * cos(t), (256.0 + hh) * 0.22 * sin(t)))
-        bot.append(((256.0 - hh) * cos(t), (256.0 - hh) * 0.22 * sin(t)))
-      out.append(path(pts_d(top + bot[::-1]), pal.frost, 0.36 * weight))
-      if front and idx < 2 and (u_hi - u_lo) > 0.35:
-        ang = az0 + span * (u_lo + u_hi) * 0.5
-        gx, gy = 256.0 * cos(ang), 256.0 * 0.22 * sin(ang)
-        pulse = 0.45 + 0.55 * (0.5 + 0.5 * round(sin(w_fast + idx * 2.1), 9))
-        out.append(
-            group(
-                f"translate({gx:.2f} {gy:.2f}) scale({1.9 * pulse:.3f})",
-                f'<path fill="{pal.catchlight}" fill-opacity="{0.82 * pulse:.3f}" '
-                'd="M0 -1.3 Q.1 -.1 1 0 Q.1 .1 0 1.3 Q-.1 .1 -1 0 Q-.1 -.1 0 -1.3"/>',
-            )
-        )
-  inner_svg = "".join(out)
-  if umbra_d and ids is not None and inner_svg:
-    side_prefix = f"{ids.prefix}{'afront_' if front else 'aback_'}"
-    r_defs, flt_id, _ = ring_shadow_filter(
-        umbra_d, pal, SvgIds(side_prefix),
-        bounds=(-310, -90, 620, 180), blur_std=4.5,
-    )
-    return group("rotate(-10)", f'<defs>{r_defs}</defs><g filter="url(#{flt_id})">{inner_svg}</g>')
-  return group("rotate(-10)", inner_svg)
+# The historical Voyager arc configuration. The outer enhancement of the
+# diffuse Lassell ring is Arago. The wide interval to Adams stays clear.
+# https://pds-rings.seti.org/neptune/neptune_rings_table.html
+_ADAMS = Band(335.5, 340.5, 0, "slate_2", .29)
+_NEPTUNE_DUST = (
+    Band(244, 253, 0, "slate_3", .09),    # Galle
+    Band(294, 298, 0, "slate_2", .31),    # Le Verrier
+    Band(295, 297, 0, "ice", .31),
+    Band(298, 315, 0, "periwinkle", .12),  # Lassell
+    Band(311, 315, 0, "slate_3", .17),    # Arago
+    Band(313, 315, 0, "ice", .18),
+    _ADAMS,
+    Band(336.5, 339, 0, "frost", .36),
+)
+
+
+def _adams_arcs(phase: float, pal: ThemePalette) -> tuple[str, str]:
+  """One clumped sector with trailing Fraternité and a double Égalité."""
+  arcs = [[], []]
+  for offset, length, weight in (
+      (0., 9.5, 1.), (10.7, 3.1, .82), (14.2, 2.7, .74),
+      (26.2, 4., .58), (33.5, 2.8, .43),
+  ):
+    center = (phase + radians(offset)) % tau
+    span = radians(length)
+    # Solve each crossing at a multiple of pi. The same taper continues
+    # across the ansa even when the arc straddles zero longitude.
+    a = center - span/2
+    half = floor(a/pi)
+    for side in (half, half+1):
+      lo = max(0., (side*pi-a)/span)
+      hi = min(1., ((side+1)*pi-a)/span)
+      if hi <= lo:
+        continue
+      outer, inner = [], []
+      for j in range(13):
+        u = lo + (hi-lo)*j/12
+        t = a + span*u
+        width = (2.1 + .35*cos(5*pi*u))*max(0., sin(pi*u))**.6
+        x, y = cos(t), .22*sin(t)
+        outer.append(((338+width)*x, (338+width)*y))
+        inner.append(((338-width)*x, (338-width)*y))
+      arcs[side%2 == 0].append(path(pts_d(outer + inner[::-1]), pal.ice, .79*weight))
+  return "".join(arcs[0]), "".join(arcs[1])
 
 
 def _triton_plume(f: float, w: float, pal: ThemePalette, ids: SvgIds) -> str:
-  """Io/Enceladus-grade dark nitrogen geyser shearing downwind into an icy banner."""
+  """Voyager-2 nitrogen geyser: slender dark-vented stem shearing downwind into a soft icy banner."""
   b2 = 2 * w
-  sway = 0.0 if abs(sin(2 * w)) < 1e-9 else 0.58 * sin(2 * w)
-  pback = ids.i("tplume_back")
+  sway = 0.0 if abs(sin(2 * w)) < 1e-9 else 0.45 * sin(2 * w)
+  pstem = ids.i("tplume_stem")
   phaze = ids.i("tplume_haze")
   pjet = ids.i("tplume_jet")
   pg = (
-      f'<linearGradient id="{pback}" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="6" y2="-9.6">'
-      f'<stop offset="0" stop-color="{pal.ink}" stop-opacity=".86"/>'
-      f'<stop offset=".45" stop-color="{pal.slate_2}" stop-opacity=".68"/>'
+      f'<linearGradient id="{pstem}" gradientUnits="userSpaceOnUse" x1="0" y1="1.2" x2="1.2" y2="-6.2">'
+      f'<stop offset="0" stop-color="{pal.ink}" stop-opacity=".82"/>'
+      f'<stop offset=".55" stop-color="{pal.slate_2}" stop-opacity=".48"/>'
       f'<stop offset="1" stop-color="{pal.ice}" stop-opacity="0"/>'
       "</linearGradient>"
-      f'<radialGradient id="{phaze}" gradientUnits="userSpaceOnUse" cx="1.8" cy="-4.6" r="7.2">'
-      f'<stop offset="0" stop-color="{pal.frost}" stop-opacity=".68"/>'
-      f'<stop offset=".55" stop-color="{pal.ice}" stop-opacity=".34"/>'
+      f'<linearGradient id="{phaze}" gradientUnits="userSpaceOnUse" x1="-1.0" y1="-5.2" x2="12.5" y2="-7.8">'
+      f'<stop offset="0" stop-color="{pal.frost}" stop-opacity=".56"/>'
+      f'<stop offset=".45" stop-color="{pal.ice}" stop-opacity=".34"/>'
+      f'<stop offset="1" stop-color="{pal.periwinkle}" stop-opacity="0"/>'
+      "</linearGradient>"
+      f'<linearGradient id="{pjet}" gradientUnits="userSpaceOnUse" x1="0" y1="0.8" x2="9.4" y2="-7.6">'
+      f'<stop offset="0" stop-color="{pal.catchlight}" stop-opacity=".86"/>'
+      f'<stop offset=".48" stop-color="{pal.frost}" stop-opacity=".58"/>'
       f'<stop offset="1" stop-color="{pal.ice}" stop-opacity="0"/>'
-      "</radialGradient>"
-      f'<linearGradient id="{pjet}" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="2" y2="-8.6">'
-      f'<stop offset="0" stop-color="{pal.catchlight}" stop-opacity=".95"/>'
-      f'<stop offset=".55" stop-color="{pal.ice}" stop-opacity=".68"/>'
-      f'<stop offset="1" stop-color="{pal.frost}" stop-opacity="0"/>'
       "</linearGradient>"
   )
-  sx, sy = 0.90 + 0.14 * sin(b2 - 0.5), 0.84 + 0.22 * sin(b2)
+  sx, sy = 0.94 + 0.08 * sin(b2 - 0.5), 0.88 + 0.14 * sin(b2)
   banner = (
-      path("M-3.0 1.4 C-2.8 -4.8 -1.0 -8.2 4.2 -8.4 C8.2 -8.5 9.6 -6.2 8.2 -4.8 C4.6 -5.0 2.0 -2.6 1.8 1.4 Z", f"url(#{phaze})")
-      + path(
-          f"M-1.9 1.2 Q{-0.6 + sway:.2f} -4.2 {-1.3 + sway:.2f} -7.2 "
-          f"Q{4.2 + sway:.2f} -9.4 {9.6 + sway:.2f} -7.3 Q{4.0 + sway:.2f} -5.6 1.7 1.2 Z",
-          f"url(#{pback})",
+      # Broad translucent downwind nitrogen-ice banner
+      path(
+          "M-1.2 -4.8 C0.2 -7.6 4.8 -9.0 12.2 -7.6 C8.8 -5.4 3.4 -4.6 -0.6 -4.0 Z",
+          f"url(#{phaze})",
       )
+      # Slender dark-vented rising column curving cleanly downwind
       + path(
-          f"M-1.1 1.2 Q{sway * 0.5:.2f} -3.6 {-0.5 + sway:.2f} -6.5 "
-          f"Q{2.6 + sway:.2f} -7.8 {5.6 + sway:.2f} -6.8 Q{1.8 + sway:.2f} -4.7 1.0 1.2 Z",
+          f"M-0.95 1.2 C-0.8 -2.2 -0.5 {(-5.2 + sway * 0.4):.2f} {1.2 + sway:.2f} -6.6 "
+          f"C{0.6 + sway:.2f} -4.6 0.45 -1.8 0.95 1.2 Z",
+          f"url(#{pstem})",
+      )
+      # Luminous backlit ice core streaming off the top of the column
+      + path(
+          f"M-0.55 0.6 C-0.45 -2.8 -0.1 -5.8 {1.4 + sway:.2f} -6.9 "
+          f"Q{5.0 + sway:.2f} -8.0 {9.8 + sway:.2f} -7.1 "
+          f"Q{4.6 + sway:.2f} -6.0 {0.8 + sway * 0.5:.2f} -5.1 "
+          f"C0.35 -3.6 0.35 -1.2 0.55 0.6 Z",
           f"url(#{pjet})",
       )
   )
   waves = ""
   for k in range(3):
     tp = (2 * f / FAST_FRAMES + k / 3.0) % 1.0
-    wy = -0.8 - 6.8 * tp**0.78
-    wx = 3.8 * tp * tp + sway * tp
-    rw = 0.9 + 3.2 * tp**1.1
-    rh = 0.55 + 0.9 * tp
-    wop = 0.86 * sin(pi * tp) ** 0.85
+    wx = 0.4 + 9.2 * tp + sway * tp
+    wy = -6.0 - 1.5 * sin(pi * tp) - 0.5 * tp
+    rw = 1.1 + 2.8 * tp
+    rh = 0.42 + 0.52 * (1.0 - 0.3 * tp)
+    wop = 0.56 * sin(pi * tp) ** 0.9
     waves += path(
-        f"M{wx - rw:.2f} {wy + rh * 0.4:.2f} Q{wx:.2f} {wy - rh * 1.1:.2f} {wx + rw:.2f} {wy + rh * 0.4:.2f} "
-        f"Q{wx:.2f} {wy - rh * 0.2:.2f} {wx - rw:.2f} {wy + rh * 0.4:.2f} Z",
+        f"M{wx - rw:.2f} {wy + rh * 0.35:.2f} Q{wx:.2f} {wy - rh * 1.15:.2f} {wx + rw:.2f} {wy + rh * 0.35:.2f} "
+        f"Q{wx:.2f} {wy - rh * 0.20:.2f} {wx - rw:.2f} {wy + rh * 0.35:.2f} Z",
         pal.frost,
         wop,
     )
   pg += group(f"scale({sx:.3f} {sy:.3f})", banner) + waves
-  for k in range(9):
-    tp = (2 * f / FAST_FRAMES + k / 9.0) % 1.0
-    px = -0.4 + 9.4 * tp + sway * tp
-    py = -8.4 * (tp ** 0.72) + 1.4 * tp * tp
-    pr = 0.72 * (1.0 - 0.46 * tp)
-    pop = 0.92 * (sin(pi * tp) ** 0.7)
-    scol = (pal.catchlight, pal.slate_2, pal.ice)[k % 3]
+  for k in range(7):
+    tp = (2 * f / FAST_FRAMES + k / 7.0) % 1.0
+    px = 0.8 + 10.6 * tp + sway * tp
+    py = -6.4 - 1.4 * sin(pi * tp + k * 0.6) + 0.9 * tp * tp
+    pr = 0.56 * (1.0 - 0.45 * tp)
+    pop = 0.72 * (sin(pi * tp) ** 0.8)
+    scol = (pal.catchlight, pal.frost, pal.ice)[k % 3]
     pg += f'<circle cx="{px:.2f}" cy="{py:.2f}" r="{pr:.3f}" fill="{scol}" fill-opacity="{pop:.3f}"/>'
   return group("rotate(-46) translate(0 -22.2) scale(1.42)", pg)
 
@@ -640,36 +648,74 @@ def _neptune_moon_map(name: str, rot: float, pal: ThemePalette) -> str:
     # Dark-ink grounded cantaloupe terrain + asymmetric tilted nitrogen polar cap (no grey beard!)
     m.patch([(-22, -11), (-11, -21), (9, -21), (21, -10), (19, 6), (4, 8), (-14, 2), (-22, -2)], pal.blush, 0.44)
     m.patch([(-18, -14), (-6, -18), (8, -16), (16, -7), (6, -4), (-12, -8)], pal.chalk_mauve, 0.36)
-    # Intricate reticulated cantaloupe dimples & cryovolcanic walled plains
-    for x, y, r in ((-14, -12, 3.2), (-5, -15, 2.8), (5, -12, 3.0), (13, -9, 2.8), (11, 2, 2.5), (-11, -5, 2.5)):
-      m.dab(x, y, r, pal.chalk_dark, 0.54, rough=0.14)
-      m.dab(x - 0.35, y - 0.35, r * 0.54, pal.rose, 0.48, rough=0.12)
-    m.line([(-19, -9), (-8, -13), (4, -10), (17, -14)], 1.35, pal.chalk, 0.80)
-    m.line([(-16, -3), (-5, -6), (8, -3), (19, -6)], 1.15, pal.ice, 0.68)
+    # A network of low ridges surrounds the dimples of the cantaloupe terrain.
+    for x, y, r in ((-15, -11, 3.2), (-7, -14, 3.4), (1, -12, 3.0), (8, -16, 2.8),
+                    (13, -10, 3.4), (17, -4, 2.5), (-17, -3, 2.8), (-1, -19, 2.3)):
+      m.dab(x, y, r, pal.chalk_dark, .78, rough=.14)
+      m.dab(x + .3, y + .55, r * .71, pal.blush, .68, rough=.12)
+    for ridge in (
+        [(-22, -6), (-13, -7), (-11, -12), (-4, -10), (2, -8), (8, -12), (13, -13), (16, -16)],
+        [(-13, -7), (-14, -1), (-19, 3), (-23, 1)],
+        [(-11, -12), (-11, -17), (-6, -19), (-2, -16), (4, -16), (8, -12)],
+        [(8, -12), (11, -6), (16, -7), (22, -10)],
+    ):
+      m.trace(ridge, 2.05, pal.slate_2, .88)
+      m.trace(ridge, .94, pal.chalk, .94, -.68)
+    m.patch([(9, 6), (14, 3), (20, -1), (23, 3), (18, 11), (12, 13)], pal.slate_2, .6)
+    m.line([(9, 8), (14, 4), (18, 3), (22, -1)], 1.65, pal.ice, .87)
+    m.trace([(11, 10), (15, 7), (20, 6), (21, 3)], 1.18, pal.frost)
     # Asymmetric tilted south-polar nitrogen-ice cap hugging lower-left limb with dark geyser streaks
     m.patch([(-22, 6), (-14, 8), (-5, 11), (5, 14), (11, 18), (-2, 22), (-15, 20), (-22, 13)], pal.frost, 0.78)
-    m.line([(-16, 11), (-10, 14), (-5, 16)], 1.3, pal.ink, 0.76)
-    m.line([(-11, 15), (-4, 17), (3, 19)], 1.1, pal.ink, 0.72)
+    m.line([(-22, 6), (-15, 7), (-11, 10), (-5, 10), (3, 13), (10, 17)], 2.6, pal.ice, .88)
+    m.line([(-22, 6), (-15, 7), (-11, 10), (-5, 10), (3, 13), (10, 17)], 1.2, pal.catchlight, .92, .72)
+    for x, y, length in ((-18, 9, 8), (-12, 14, 11), (-5, 13, 8), (1, 17, 6)):
+      m.dab(x, y, .87, pal.ink, .86)
+      m.trace([(x, y), (x+.27*length, y+1.6), (x+.65*length, y+2), (x+length, y+3)], 1.2, pal.ink, .91)
   elif name == "proteus":
     # Boxy dark-ink irregular world dominated by deeply sculpted Pharos crater
     m.patch([(-20, -12), (-4, -20), (16, -14), (20, 8), (-10, 14)], pal.slate_2, 0.62)
-    m.dab(-9, -8, 7.0, pal.chalk_mauve, 0.84, rough=0.08)
-    m.dab(-8, -9, 4.7, pal.ink, 0.95, rough=0.07)
-    m.line([(-15, -4), (-10, -1), (-5, -2)], 1.2, pal.blush_bright, 0.88)
-    m.line([(-18, 10), (-6, 8), (8, 12), (18, 7)], 1.5, pal.slate_3, 0.82)
-    m.dab(12, 10, 2.8, pal.periwinkle, 0.74)
+    m.dab(-10, -10, 8.4, pal.ink, .79, rough=.08)
+    m.dab(-10, -10, 7.0, pal.chalk_mauve, .86, rough=.08)
+    m.dab(-10, -10.8, 5.6, pal.ink, .95, rough=.07)
+    m.dab(-10, -11.7, 3.6, pal.slate_2, .87, rough=.11)
+    m.trace([(-17, -7), (-14, -5), (-8, -3), (-4, -6), (-2, -10)], 1.36, pal.blush_bright)
+    m.trace([(-18, -10), (-14, -16), (-8, -18), (-3, -15)], 1.55, pal.slate_3)
+    # Stepped facets break up the opposite rim and dark southern plain.
+    m.paint([(-20, 7), (-10, 10), (0, 7), (9, 12), (16, 10), (9, 18), (-6, 17)], pal.slate_3, .7)
+    for lip in ([(-19, 6), (-13, 11), (-7, 9), (1, 12), (10, 10), (18, 5)],
+                [(3, -17), (7, -9), (14, -8), (17, -3), (20, -2)]):
+      m.trace(lip, 3.5, pal.ink, .85)
+      m.trace(lip, 1.25, pal.periwinkle, .96, -1.16)
+    for x, y, r in ((2, -13, 2.6), (11, -14, 1.9), (16, 2, 2.3), (12, 10, 3.2),
+                    (-3, 14, 3.8), (-11, 14, 1.85), (5, 17, 1.6)):
+      m.pit(x, y, r, pal.periwinkle)
   elif name == "nereid":
     m.patch([(-18, -12), (0, -20), (18, -10), (12, 10), (-12, 10)], pal.periwinkle, 0.42)
-    m.line([(-16, 11), (-4, 9), (10, 13)], 1.35, pal.frost, 0.84)
-    m.dab(9, -9, 4.8, pal.periwinkle, 0.82)
-    m.dab(10, -10, 2.9, pal.ink, 0.92)
+    m.patch([(-21, 3), (-12, 9), (-6, 8), (10, 13), (19, 9), (10, 16), (-6, 18)], pal.ice, .43)
+    for crest in ([(-20, 6), (-10, 11), (-4, 9), (9, 14), (17, 10)],
+                  [(-18, -6), (-9, -12), (0, -11), (5, -14)]):
+      m.line(crest, 3.3, pal.ink, .8)
+      m.line(crest, 1.4, pal.frost, .95, -.87)
+    m.pit(10, -10, 4.9, pal.periwinkle)
+    m.pit(-6, 14, 2.6, pal.frost)
+    m.pit(-13, -8, 1.65, pal.ice)
+    m.trace([(5, -14), (10, -17), (15, -13), (16, -9)], 1.45, pal.ice)
   elif name == "larissa":
     m.patch([(-18, -12), (4, -18), (18, -8), (12, 10), (-12, 10)], pal.chalk, 0.38)
-    m.dab(-10, 10, 4.0, pal.chalk, 0.78)
-    m.dab(-9, 9, 2.4, pal.ink, 0.90)
+    for x, y, r in ((-11, 10, 4.5), (-8, -12, 3.3), (9, -11, 4.1),
+                    (6, 14, 2.7), (13, 8, 1.8), (-1, -16, 1.6)):
+      m.pit(x, y, r, pal.chalk)
+    m.trace([(-20, 6), (-14, 15), (-7, 17), (0, 12), (8, 10)], 2.2, pal.chalk_mauve)
+    m.trace([(-3, -9), (3, -11), (8, -17), (16, -12)], 1.7, pal.ink, .83)
   else:  # galatea
     m.patch([(-16, -14), (8, -18), (18, -6), (10, 10), (-10, 8)], pal.ice, 0.40)
-    m.dab(10, 10, 3.4, pal.ice, 0.80)
+    m.paint([(-21, -5), (-9, -17), (1, -20), (-4, -11), (-12, -5), (-17, 9)], pal.slate_2, .87)
+    for ridge in ([(-18, 6), (-13, 12), (-4, 13), (4, 9), (15, 8)],
+                  [(-15, -6), (-6, -12), (-3, -17), (10, -15)]):
+      m.trace(ridge, 3.2, pal.ink, .88)
+      m.trace(ridge, 1.6, pal.ice, 1., -.93)
+    m.pit(11, 10, 3.8, pal.ice)
+    m.pit(-9, -11, 2.45, pal.frost)
   return "".join(m.ink)
 
 
@@ -699,7 +745,8 @@ def _render_moon(idx: int, spec, w_fast: float, f_fast: float, pal: ThemePalette
     gx = (1.30 if x < 960 else -1.30) + 0.52 * sin(w_fast + idx * 1.6)
     gy = 0.72 + 0.28 * cos(2 * w_fast + idx)
 
-  s = path(cd, pal.ink)
+  strength = {"triton": .65, "proteus": .49, "nereid": .45}
+  s = moon_ground(cd, ids.i(f"ground{idx}"), pal, tint, strength.get(name, .40))
   terrain = _neptune_moon_map(name, rot, pal)
   if name == "triton":
     b2 = 2 * w_fast
@@ -713,23 +760,8 @@ def _render_moon(idx: int, spec, w_fast: float, f_fast: float, pal: ThemePalette
   dim_op = 1.0 - 0.55 * max(0.0, min(1.0, coverage))
   if plume and dim_op < 0.999:
     plume = f'<g opacity="{dim_op:.3f}">{plume}</g>'
-  rim_id = ids.i(f"rim{idx}")
   mid = ids.i(f"m{idx}")
-  rim_g = (
-      f'<linearGradient id="{rim_id}" gradientUnits="userSpaceOnUse" '
-      f'x1="-17" y1="17" x2="17" y2="-17" gradientTransform="rotate({-a})">'
-      f'<stop offset="0" stop-color="{pal.rim_light}" stop-opacity="0"/>'
-      f'<stop offset=".55" stop-color="{pal.rim_light}" stop-opacity="0"/>'
-      f'<stop offset="1" stop-color="{pal.rim_light}" stop-opacity=".9"/>'
-      "</linearGradient>"
-  )
-  lighting = (
-      group(f"rotate({-a})", f'<rect x="-26" y="-26" width="52" height="52" fill="{ids.url("shade")}"/>')
-      + strokes(cd, f"url(#{rim_id})", 2.4)
-  )
-  if illumination:
-    rim_g, lighting = "", ""
-  s += rim_g + f'<clipPath id="{mid}"><path d="{cd}"/></clipPath><g clip-path="url(#{mid})">{terrain}{lighting}</g>'
+  s += moon_terrain(cd, terrain, idx, a, pal, ids, illuminated=bool(illumination))
   if plume:
     s = plume + s
 
@@ -789,6 +821,8 @@ class NeptuneWallpaper(PlanetWallpaper):
       id_prefix: str = "",
       anim: dict | None = None,
       illumination: str = "",
+      screen_scale: float = 1.,
+      orbit_phase: float = 0.,
       sun: Sun = Sun(-35, .55),
   ) -> str:
     ids = SvgIds(id_prefix)
@@ -799,9 +833,10 @@ class NeptuneWallpaper(PlanetWallpaper):
     ball_id = ids.i("ball")
     p = render_cut_grad(palette, ids)
     c_url = ids.url("cut")
-    ring_umbra = Sun(sun.angle + 10.0, sun.elevation).ring_umbra_d(0.22, 1.0, max_r=300) if hero else ""
-    back_arcs = _adams_ring_arcs(False, w_slow, w_fast, palette, d_key, ids=ids, umbra_d=ring_umbra)
-    front_arcs = _adams_ring_arcs(True, w_slow, w_fast, palette, d_key, ids=ids, umbra_d=ring_umbra)
+    back_arcs, front_arcs = dust_rings(
+        _NEPTUNE_DUST, .22, sun, palette, ids, screen_scale, main=_ADAMS,
+        accents=_adams_arcs(8*orbit_phase + .58, palette),
+    )
 
     fx, fy = subsolar_focus(sun, 76.0)
     inner = f'<clipPath id="{ball_id}"><circle r="{RADIUS}"/></clipPath><g clip-path="url(#{ball_id})">'
@@ -818,7 +853,7 @@ class NeptuneWallpaper(PlanetWallpaper):
     inner += _great_dark_spot(w_slow, w_fast, palette, ids, d_key, sun=sun)
     inner += _scooter_and_ds2(w_slow, w_fast, palette, d_key)
     inner += illumination + "</g>"
-    return p + back_arcs + inner + limb_outline(palette) + front_arcs
+    return p + back_arcs + inner + limb_outline(palette, screen_scale) + front_arcs
 
   def render_companions(
       self,

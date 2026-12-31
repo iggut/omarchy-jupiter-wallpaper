@@ -4,7 +4,7 @@ set -euo pipefail
 usage() {
   cat <<'HELP'
 Usage: live/setup COMMAND
-  install           Download Catppuccin wallpapers and enable live switching
+  install           Download Catppuccin wallpapers and compact portraits, build the live player
   wallpapers        Download only the ordinary Catppuccin stills, loops and intros
   build [DEVICE]    Enable live switching for the current theme's installed loops
   disable           Restore the distribution's OWE service, keeping wallpapers
@@ -69,13 +69,16 @@ if [[ $mode == build ]]; then
   python live/portraits.py "$loops" "${2:-/dev/dri/renderD128}"
 else
   theme=catppuccin
-  loops="$config/omarchy/backgrounds/$theme/loops"
-  fetch catppuccin-4k.tar
-  tar -xf "$cache/catppuccin-4k.tar" -C "$tmp"
+  # Keep each download independently resumable. Only the live player needs
+  # the compact videos and the separate gas and star layers.
+  parts=(inner outer overview)
+  if [[ $mode == install ]]; then parts+=(live); fi
+  for part in "${parts[@]}"; do
+    archive="catppuccin-$part.tar"
+    fetch "$archive"
+    tar -xf "$cache/$archive" -C "$tmp"
+  done
   python -m solar install all --theme catppuccin --src-dir "$tmp/catppuccin"
-  if [[ $mode == install && ! -d "$loops/.solar-portraits" ]]; then
-    python live/portraits.py "$loops" "${2:-/dev/dri/renderD128}" || true
-  fi
 fi
 if [[ $mode != wallpapers ]]; then
   live/enable "$tmp/owe/build"

@@ -3,7 +3,8 @@ from __future__ import annotations
 import subprocess as sp
 import unittest
 from importlib import import_module
-from math import atan2, cos, degrees, dist, hypot, radians, remainder, sin, tau
+from math import atan2, cos, degrees, dist, hypot, radians, remainder, sin, sqrt, tau
+from xml.etree import ElementTree as ET
 
 from solar.base import FAST_FRAMES, RADIUS
 from solar.catalog import list_wallpapers
@@ -13,7 +14,7 @@ from solar.orbits import SCALES, TRACKS, orbital_phase, positions
 from solar.planets.saturn import OBLATE as SATURN_OBLATE, RING_RY_RATIO, SATURN_RING_SHADOW_BANDS
 from solar.planets.solar_system import MOONS, ORRERY_SPECS, _moons, _planet, planet_position
 from solar.planets.uranus import RING_RY_RATIO as URANUS_RING_RY, URANUS_RING_BANDS
-from solar.raster import rasterize_svg_png
+from solar.raster import rasterize_svg_png, render_svg_raw_bgr0
 from solar.svg import SvgIds
 from solar.theme import hex_to_rgb, load_theme
 
@@ -191,8 +192,8 @@ class EclipseTests(unittest.TestCase):
   def test_inner_planets_use_centered_portraits(self) -> None:
     for planet in list_wallpapers()[:2]:
       svg = planet.scene(0, self.palette).decode()
-      self.assertIn('translate(960 540.000) rotate(', svg)
-      self.assertIn(f'scale({SCALES[planet.slug]})', svg)
+      placement = f'translate(960 540) rotate({planet.axial_tilt_deg:g}) scale({SCALES[planet.slug]})'
+      self.assertIn(placement, svg)
 
   def test_uranus_ring_shadows_follow_sun_and_clip_cleanly(self) -> None:
     def shadows(angle: float):
@@ -228,6 +229,89 @@ class EclipseTests(unittest.TestCase):
           self.assertIn(f'id="{suffix}"', solo)
           self.assertIn(f'id="p7_{suffix}"', body)
 
+  def test_ringlets_and_gaps_survive_shading_in_both_views(self) -> None:
+    from solar.planets.saturn import _saturn_rings
+    from solar.planets.uranus import _vertical_ring
+
+    # Resolve the ansa at high magnification. The background must remain
+    # visible through the gaps even under the planet's shadow.
+    for painter, ratio, tilt, bands, gaps in (
+        (_saturn_rings, RING_RY_RATIO, 0, (251, 296, 334, 359, 380), (336, 376, 383)),
+        (_vertical_ring, URANUS_RING_RY, -82, (240, 243, 246, 258, 263, 272, 275, 280, 285, 302),
+         (241.5, 244.5, 251, 260.5, 268, 273.5, 277, 283, 287)),
+    ):
+      umbra = Sun(180, .1).ring_umbra_d(ratio, 1)
+      for detail in ("hero", "orrery"):
+        with self.subTest(tilt=tilt, detail=detail):
+          art = painter(True, 0., 0., self.palette, SvgIds(), detail, umbra)
+          svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="1408" height="32" '
+                 f'viewBox="224 0 176 4"><g transform="rotate({tilt})">{art}</g></svg>')
+          raw = render_svg_raw_bgr0(svg.encode(), 1408, 32)
+          def light(r):
+            i = 4*(8*1408 + round((r-224)*8))
+            return sum(raw[i:i+3])
+          for r in bands:
+            self.assertGreater(light(r), 0, r)
+          for r in gaps:
+            self.assertEqual(light(r), 0, r)
+          self.assertIn('url(#front_ring_halftone)', art)
+
+  def test_uranus_uses_one_ring_shadow_in_both_views(self) -> None:
+    def paths(svg):
+      for g in ET.fromstring(svg).iter():
+        if g.get("filter", "").endswith("rsh_blur)"):
+          return [child.get("d") for child in g]
+      return []
+
+    uranus = list_wallpapers()[6]
+    # At 1029 a narrow sunlit sliver used to slip between overview samples.
+    for frame in (384, 1029):
+      with self.subTest(frame=frame):
+        portrait = paths(uranus.scene(frame, self.palette))
+        overview = _planet(6, tau*frame/SYSTEM_FRAMES, frame % FAST_FRAMES, frame, self.palette, None)
+        self.assertTrue(portrait)
+        self.assertEqual(portrait, paths(overview[0][1]))
+
+  def test_uranus_epsilon_shadow_matches_the_visible_ring_in_both_views(self) -> None:
+    # Reverse a ray from the cloud deck to the ring plane at 16 seconds.
+    frame = 384
+    uranus = list_wallpapers()[6]
+    sun = View.at_frame(uranus, frame).sun()
+    a = radians(sun.angle - 82)
+    lx, ly, lz = sun.lateral*cos(a), sun.lateral*sin(a), sun.elevation
+    ratio = URANUS_RING_RY
+    rise = sqrt(1 - ratio**2)
+    for name, svg in (
+        ("portrait", uranus.scene(frame, self.palette)),
+        ("overview", _planet(6, tau*frame/SYSTEM_FRAMES, 0, frame, self.palette, None)[0][1]),
+    ):
+      with self.subTest(view=name):
+        shadows = next(
+            g for g in ET.fromstring(svg).iter() if g.get("filter", "").endswith("rsh_blur)")
+        )
+        # Epsilon is the outermost band and the only one that widens.
+        epsilon = shadows[-1].get("d")
+        points = [tuple(map(float, xy.split(","))) for xy in epsilon[1:-1].split()]
+        mid = len(points)//2
+        # Both edges must meet at the visibility limit, without a closing chord.
+        self.assertLess(dist(points[0], points[-1]), 1)
+        self.assertLess(dist(points[mid-1], points[mid]), 1)
+        for edge, is_outer in ((points[:mid], True), (points[mid:], False)):
+          checked = 0
+          for x, y in edge:
+            z = sqrt(max(0, RADIUS**2 - x*x - y*y))
+            # The limb and the terminator clip the bands. Only interior
+            # points on the sunlit face must trace an actual ring edge.
+            if min(z, x*lx + y*ly + z*lz) < .05*RADIUS:
+              continue
+            t = (rise*y - ratio*z) / (ratio*lz - rise*ly)
+            u, v = x + lx*t, (y + ly*t)/ratio
+            theta = atan2(v, u)
+            extra = 3.25*(1 + cos(theta))
+            self.assertAlmostEqual(hypot(u, v), 304+extra if is_outer else 290-.35*extra, delta=.06)
+            checked += 1
+          self.assertGreater(checked, 8)
+
   def test_orrery_exposes_shadow_and_eclipsed_portrait(self) -> None:
     for idx, moon, transit, eclipse in (
         (2, 0, 0, 1096), (3, 1, 621, 82), (4, 3, 0, 57), (4, 8, 87, 560),
@@ -248,6 +332,102 @@ class EclipseTests(unittest.TestCase):
       self.assertIn(f'id="ml{moon}_mterm"', planet.scene(eclipse, self.palette).decode())
 
   # --- Pixel-level visual regression guards for the Unified Shadow Engine ---
+
+  def test_each_moon_has_its_own_halftone_in_both_views(self) -> None:
+    system = list_wallpapers()[-1].scene(0, self.palette).decode()
+    for planet in list_wallpapers()[:-1]:
+      if planet.slug not in MOONS:
+        continue
+      solo = planet.scene(0, self.palette).decode()
+      for i, _, _ in MOONS[planet.slug]:
+        for prefix, scene in (("", solo), (f"p{planet.index}_", system)):
+          with self.subTest(planet=planet.slug, moon=i, prefix=prefix):
+            screen = f'{prefix}ml{i}_halftone'
+            self.assertEqual(scene.count(f'id="{screen}"'), 1)
+            self.assertEqual(scene.count(f'fill="url(#{screen})"'), 1)
+
+  def test_all_moons_have_a_rounded_base(self) -> None:
+    # Isolate the ground under each moon's terrain. A plain ink fill cannot
+    # show the day-night gradient in a dark theme, even with the right mask.
+    strips = []
+    names = []
+    for planet in list_wallpapers():
+      if planet.slug not in MOONS:
+        continue
+      layers, _ = _moons(planet, self.palette, 0, 0, (400., 500., .4, 0.))
+      for i, (_, body, *_) in enumerate(layers):
+        root = ET.fromstring(f"<svg>{body}</svg>")
+        gradient = f"p{planet.index}_m{i}_ground{i}"
+        ground = root.find(f'.//path[@fill="url(#{gradient})"]')
+        self.assertIsNotNone(ground)
+        strips.append(f'<g transform="translate({25+len(names)*50} 25)">')
+        strips.append(ET.tostring(root.find(f'.//radialGradient[@id="{gradient}"]'), encoding="unicode"))
+        strips.append(ET.tostring(ground, encoding="unicode"))
+        strips.append("</g>")
+        names.append((planet.slug, i))
+    width = len(names) * 50
+    raw = _raster_rgb("".join(strips), width, 50, f"0 0 {width} 50", self.palette.ink)
+    for i, (slug, moon) in enumerate(names):
+      with self.subTest(planet=slug, moon=moon):
+        cx = 25 + i*50
+        self.assertGreater(_luma(_pixel(raw, width, cx, 25)), _luma(_pixel(raw, width, cx+20, 25)) + 12)
+
+  def test_moon_daylight_has_depth_in_both_views(self) -> None:
+    # Light falls off across the sunlit hemisphere as well as at the terminator.
+    for detail in ("hero", "orrery"):
+      for angle, direction in ((0, 1), (180, -1)):
+        with self.subTest(detail=detail, angle=angle):
+          art = moon_light(Sun(angle, .6), 0., self.palette, detail=detail)
+          raw = _raster_rgb(art, 100, 100, "-25 -25 50 50", self.palette.frost)
+          peak, shoulder, night = (_luma(_pixel(raw, 100, 50 + direction*x, 50)) for x in (37, 0, -40))
+          self.assertGreater(peak, shoulder + 10)
+          self.assertGreater(shoulder, night + 40)
+
+  def test_moon_dots_turn_with_the_light_and_disappear_in_totality(self) -> None:
+    for mode, angle, size, pal in (("hero", 0, 96, self.palette), ("orrery", 90, 40, self.light_palette)):
+      def dots(coverage):
+        art = moon_light(Sun(angle, 0), coverage, pal, detail=mode, screen_radius=size/4)
+        fill = 'fill="url(#ml_halftone)"'
+        with_dots, plain = [
+            _raster_rgb(body, size, size, "-24 -24 48 48", bg=pal.frost)
+            for body in (art, art.replace(fill, 'fill="none"'))
+        ]
+        return [(i % size, i // size) for i in range(size**2)
+                if plain[3*i] - with_dots[3*i] > 4]
+
+      with self.subTest(mode=mode):
+        marked = dots(0.)
+        self.assertGreater(len(marked), .003 * size**2)
+        for x, y in marked:
+          self.assertLess(abs((x if angle == 0 else y) + .5 - size/2), .2*size)
+        self.assertFalse(dots(1.))
+
+  def test_halftone_follows_terminator_in_both_views(self) -> None:
+    # At quarter phase the boundary is a diameter perpendicular to the Sun.
+    # Compare to the same plate with just the print screen lifted out.
+    for slug, angle, palette, detail, size in (
+        ("mercury", 0, self.palette, "hero", 500),
+        ("earth", 90, self.light_palette, "hero", 500),
+        ("mercury", 0, self.palette, "orrery", 110),
+        ("jupiter", 90, self.light_palette, "orrery", 420),
+    ):
+      with self.subTest(slug=slug, detail=detail):
+        art = render_planet_lighting(Sun(angle, 0), palette, SvgIds("proof_"), slug=slug,
+                                     detail=detail, screen_scale=size/1000)
+        screen = next(node for node in ET.fromstring(f"<svg>{art}</svg>").iter()
+                      if node.get("fill") == "url(#proof_halftone)")
+        self.assertLessEqual(float(screen.get("fill-opacity")), .32)
+        bare = art.replace('fill="url(#proof_halftone)"', 'fill="none"')
+        pixels = _raster_rgb(art, size, size, bg=palette.frost)
+        plain = _raster_rgb(bare, size, size, bg=palette.frost)
+        marked = 0
+        for y in range(size//5, 4*size//5):
+          for x in range(size//5, 4*size//5):
+            i = (y * size + x) * 3
+            if plain[i] - pixels[i] > 6:
+              marked += 1
+              self.assertLess(abs((x if angle == 0 else y) - size/2), .15*size)
+        self.assertGreater(marked, .002*size**2)
 
   def test_no_backlit_donut_on_planet_terminator(self) -> None:
     # Sun strongly behind the planet (el = -0.85, angle = 0 -> right limb sunlit, left interior & limb dark).
@@ -341,6 +521,21 @@ class EclipseTests(unittest.TestCase):
     left_luma = _luma(_pixel(raw, 120, 32, 60))
     right_luma = _luma(_pixel(raw, 120, 88, 60))
     self.assertGreater(abs(left_luma - right_luma), 25.0, f"Partial lunar eclipse looked flat ({left_luma:.1f} vs {right_luma:.1f})")
+
+  def test_earth_city_lights_render_post_lighting_in_dark_mode_only(self) -> None:
+    from solar.geometry import surface_frame
+    earth = list_wallpapers()[2]
+    sun = View.at_frame(earth, 1152).sun()
+    sf = surface_frame(earth, 1152)
+    dark_em = earth.render_emissive(0, sf, self.palette, detail="hero", sun=sun)
+    light_em = earth.render_emissive(0, sf, self.light_palette, detail="hero", sun=sun)
+    orrery_em = earth.render_emissive(0, sf, self.palette, detail="orrery", sun=sun)
+    self.assertIn(self.palette.sun_core, dark_em)
+    self.assertEqual(light_em, "")
+    self.assertEqual(orrery_em, "")
+    # Confirm emissive lights sit strictly AFTER the night terminator inside the globe clip.
+    solo = earth.scene(1152, self.palette).decode("utf-8")
+    self.assertGreater(solo.index(dark_em), solo.index('id="lit_term_blur"'))
 
 
 if __name__ == "__main__":

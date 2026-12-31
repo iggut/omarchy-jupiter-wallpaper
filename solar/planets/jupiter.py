@@ -17,10 +17,11 @@ import subprocess as sp
 
 from ..geometry import SYSTEM_FRAMES, surface_frame
 from ..lighting import Sun, shadow_ink, subsolar_focus
-from ..orbits import SCALES, orbit_frame
+from ..orbits import SCALES, limb_outline, orbit_frame
+from ..rings import Band, dust_rings
 from ..base import FAST_FRAMES, LOOP_FRAMES, RADIUS, PlanetWallpaper
 from ..svg import SvgIds, grad, group, oval, path, pts_d, strokes
-from ..surface import SurfaceMap, rotating_cloud
+from ..surface import SurfaceMap, moon_ground, moon_terrain, rotating_cloud
 from ..theme import ThemePalette, mix
 
 
@@ -121,21 +122,6 @@ def storm_drift(w: float) -> tuple[float, float]:
   return 2.6 * sin(w), 0.55 * sin(2 * w)
 
 
-def entrain(x: float, y: float, w: float) -> tuple[float, float]:
-  sx, sy = storm_drift(w)
-  cx, cy = 66 + sx, 44 + sy
-  dx, dy = (x - cx) / 58, (y - cy) / 32
-  radius = hypot(dx, dy)
-  if radius > 2.4:
-    return x, y
-  angle = atan2_safe(dy, dx)
-  influence = exp(-5.1 * (radius - 1.02) ** 2)
-  crest = 4 * angle + w - 1.11
-  angle -= influence * (0.23 + 0.064 * sin(crest))
-  radius -= influence * (0.025 + 0.077 * cos(crest - 0.6) + 0.038 * sin(7 * angle + 2 * w))
-  return cx + 58 * radius * cos(angle), cy + 32 * radius * sin(angle)
-
-
 def atan2_safe(y: float, x: float) -> float:
   from math import atan2
 
@@ -150,9 +136,8 @@ ORRERY_BELTS = BELTS + [
 JET_TURN_OFFSETS = (1, -1, 0, -1, 1, 0, 0, -1, 1, 0, -1)
 
 
-def _current(i: int, w: float, color: str, storm_phase: float, pal: ThemePalette, detail: str) -> str:
+def _current(i: int, w: float, color: str, sun: Sun, pal: ThemePalette, detail: str) -> str:
   hero = detail in ("hero", "full")
-  orrery = not hero
   height, half, travel, ph, amplitude = ORRERY_BELTS[i]
   rho = sqrt(RADIUS * RADIUS - height * height)
   inv_rho = 1.0 / rho
@@ -251,8 +236,7 @@ def _current(i: int, w: float, color: str, storm_phase: float, pal: ThemePalette
   glaze_col, glaze_op = glaze_specs[i]
   result += path(strip_d, glaze_col, glaze_op)
 
-  if i not in (0, 5) or orrery:
-    result += _curl_accents(project, accents, ph, half, w, pal, 86 if hero else 32)
+  result += _curl_accents(project, accents, ph, half, w, pal, 86 if hero else 32)
   if i in (2, 4, 6) and (hero or i in (2, 4)):
     result += _split_jet(project, step, n_waves, rho, limb, ph, half, w, pal.ink, steps=96 if hero else 44)
   if hero and i == 4:
@@ -280,34 +264,58 @@ def _current(i: int, w: float, color: str, storm_phase: float, pal: ThemePalette
           pb.append(project(u, v_p + h_p))
         result += path(pts_d(fa + fb[::-1]), festoon_col, _q(0.24 + 0.26 * fade))
         result += path(pts_d(pa + pb[::-1]), pal.blush_bright, _q(0.22 + 0.24 * fade))
+  if hero and half > 4:
+    result += _cloud_relief(project, accents, half, ph, w, pal, sun)
   return result
 
 
-def _storm_wake(project, half: float, w: float, color: str, storm_phase: float, detail: str) -> str:
-  top, bottom = [], []
-  n = 240 if detail == "full" else 72
-  for j in range(n + 1):
-    t = j / n
-    u = -138 + 218 * t
-    mix_v = min(1, t * 2.25)
-    blend = mix_v * mix_v * (3 - 2 * mix_v)
-    x, y = project(u, half * 0.25, ())
-    slip = 2.1 * sin(0.096 * u - 3 * w) + 0.83 * sin(0.198 * u - 5 * w)
-    y = y * (1 - blend) + (48 + slip + 31 * exp(-((u - 59) / 48) ** 2)) * blend
-    x = x * (1 - blend) + u * blend
-    h = (sin(pi * t) ** 1.3) * (3.25 + 1.15 * cos(0.068 * u - 2 * w) + 0.64 * sin(0.24 * u - 5 * w))
-    for edge_pts, edge_y in ((top, y - h), (bottom, y + h)):
-      a = (x + 55 - 8 * sin(w)) / 26
-      b = (edge_y - 50 - 1.5 * cos(w)) / 10
-      angle = (4.5 + 0.9 * sin(w)) * exp(-1.95 * (a * a + b * b))
-      edge_pts.append(
-          entrain(
-              x + 26 * (a * (cos(angle) - 1) - b * sin(angle)),
-              edge_y + 10 * (a * sin(angle) + b * (cos(angle) - 1)),
-              storm_phase,
-          )
-      )
-  return path(pts_d(top + bottom[::-1]), color)
+def _cloud_relief(project, accents, half, ph, w, pal, sun):
+  """Ink the edges of the jet rolls and catch small, raised clouds in their wakes."""
+  light = radians(sun.angle)
+  reach = 2.8 * sun.lateral
+  offset = f"translate({-reach*cos(light):.2f} {-reach*sin(light):.2f})"
+  lines, clouds = [], []
+  for u0, v0, rx, turn, lon in accents:
+    side = copysign(1, v0)
+    direction = copysign(1, turn) * side
+    crest = cos(7 * lon + ph)
+    sweep = direction * rx * (3.1 + 0.62 * crest)
+    # Both strokes travel through the same vortex field as the parent
+    # ribbon, one biting into the band and the other trailing just outside.
+    for bias, width, tint, density in (
+        (-2.5, .88, pal.ink, .51),
+        (4.7, 1.24, pal.periwinkle if side > 0 else pal.blush_bright, .49),
+    ):
+      left, right = [], []
+      for j in range(69):
+        t = j / 68
+        taper = sin(pi*t)
+        u = u0 + sweep * (t - .36)
+        v = side * (half + bias + 1.6 * sin(6*t + ph + lon - w) * taper)
+        h = width * taper**1.4 * (1 + .45 * sin(11*t + ph - w))
+        left.append(project(u, v - h))
+        right.append(project(u, v + h))
+      lines.append(path(pts_d(left + right[::-1]), tint, density + .16 * crest))
+
+    # Juno's bright pop-up clouds gather at the edges of swirls. Project
+    # each little tuft before offsetting the shared shadow away from the Sun.
+    if sin(3*lon + ph + side) > .3:
+      for along, across, size in ((.63, 5, 1), (.93, 7, .59), (1.14, 5.4, .37)):
+        u = u0 + direction * rx * along
+        v = side * (half + across + 1.6 * sin(4*lon + w))
+        x, y = project(u, v)
+        # Let the foot drift with the eddy, but keep the cloud top compact.
+        # The apparent east-west size collapses as it rounds the limb.
+        radius = sqrt(max(1, RADIUS**2 - y*y))
+        scale = size * (1 + .26 * crest)
+        dx = direction * scale * sqrt(max(0, 1 - (x/radius)**2))
+        dy = side * scale
+        clouds.append(f"M{x-6*dx:.2f},{y:.2f} q{6*dx:.2f},{-4*dy:.2f} {10*dx:.2f},0 "
+                      f"q{-2*dx:.2f},{4*dy:.2f} {-10*dx:.2f},0Z")
+  tufts = "".join(clouds)
+  if not tufts:
+    return "".join(lines)
+  return "".join(lines) + group(offset, path(tufts, pal.ink, .68)) + path(tufts, pal.catchlight, .88)
 
 
 def _curl_accents(project, accents, ph: float, half: float, w: float, pal: ThemePalette, n: int) -> str:
@@ -381,6 +389,13 @@ def _juno_polar_crown(w_slow: float, w_fast: float, pal: ThemePalette, detail: s
     out += path(pts_d(pts), col, op)
   if hero:
     out += oval(0, cy, 15, 3.6, pal.ink, 0.68)
+    # Subtle Juno-style circumpolar cyclonic eddies orbiting smoothly around the central eye
+    eddy_dark = mix(pal.periwinkle, pal.slate_2, 0.48)
+    for k in range(6):
+      ang = tau * k / 6.0 + spin_dir * w_slow + phase_off
+      ex, ey = 46.0 * cos(ang), cy + 9.6 * sin(ang)
+      out += oval(f"{ex:.2f}", f"{ey:.2f}", 9.5, 2.2, eddy_dark, 0.36)
+      out += oval(f"{ex - 0.6:.2f}", f"{ey - 0.35:.2f}", 5.2, 1.15, pal.blush_bright, 0.28)
     ribbon_specs = (
         (0.0, 0.06, 78.0, 16.0, 2.4, pal.storm_rim, 0.56),
         (1.05, 0.22, 68.0, 14.0, 2.2, pal.blush_bright, 0.52),
@@ -475,7 +490,7 @@ def _atmosphere(w: float, color: str, storm_phase: float, pal: ThemePalette, ids
   extras = _juno_polar_crown(w, storm_phase, pal, detail, south=False)
   extras += _juno_polar_crown(w, storm_phase, pal, detail, south=True)
   bands = "".join(
-      _current(i, (w + turns * orbit) % tau, color, storm_phase, pal, detail)
+      _current(i, (w + turns * orbit) % tau, color, sun, pal, detail)
       for i, turns in enumerate(JET_TURN_OFFSETS)
   )
   extras += _southern_ovals(w, storm_phase, color, pal, detail, sun=sun)
@@ -714,6 +729,7 @@ def _moon(i: int, x: float, y: float, r: float, a: float, o, w: float, f: float,
   if companion:
     d, tint_attr, bc, rx_base, ry_base, tilt_deg, gx, gy = companion
     tint = getattr(pal, tint_attr)
+    strength = .40
     phase = w + i * 1.8
     a += 4.8 * sin(phase) + 1.45 * sin(2 * w - i)
   else:
@@ -723,7 +739,14 @@ def _moon(i: int, x: float, y: float, r: float, a: float, o, w: float, f: float,
       z = 24 + 0.58 * sin(3 * t + i) + 0.32 * cos(5 * t - i) + 0.22 * sin(8 * t + i) + 0.18 * cos(17 * t + i)
       pts.append(f"{z * cos(t):.3f},{z * sin(t) * 0.945:.3f}")
     d = "M" + " ".join(pts) + "Z"
-  s = path(d, d_ink)
+    # Bright ice on Europa, sulfur on Io, grooved Ganymede and darker Callisto.
+    tint, strength = {
+        2: (mix(pal.ice, pal.frost, .42), .67),
+        3: (mix(pal.gold, pal.peach, .32), .69),
+        8: (pal.periwinkle, .53),
+        10: (pal.chalk, .41),
+    }[i]
+  s = moon_ground(d, ids.i(f"ground{i}"), pal, tint, strength)
   b = ""
   plume = ""
   rot = 6 * sin(w + i)
@@ -806,24 +829,7 @@ def _moon(i: int, x: float, y: float, r: float, a: float, o, w: float, f: float,
   elif i == 10:
     b = _callisto_map(SurfaceMap(rot, 0.45, radius=24, ink=d_ink, ejecta_core=pal.ejecta_core), pal)
 
-  if b:
-    rim_id = ids.i(f"rim{i}")
-    mid = ids.i(f"m{i}")
-    rim_g = (
-        f'<linearGradient id="{rim_id}" gradientUnits="userSpaceOnUse" '
-        f'x1="-17" y1="17" x2="17" y2="-17" gradientTransform="rotate({-a})">'
-        f'<stop offset="0" stop-color="{pal.rim_light}" stop-opacity="0"/>'
-        f'<stop offset=".55" stop-color="{pal.rim_light}" stop-opacity="0"/>'
-        f'<stop offset="1" stop-color="{pal.rim_light}" stop-opacity=".9"/>'
-        "</linearGradient>"
-    )
-    lighting = (
-        group(f"rotate({-a})", f'<rect x="-26" y="-26" width="52" height="52" fill="{ids.url("shade")}"/>')
-        + strokes(d, f"url(#{rim_id})", 2.4)
-    )
-    if illumination:
-      rim_g, lighting = "", ""
-    s += rim_g + f'<clipPath id="{mid}"><path d="{d}"/></clipPath><g clip-path="url(#{mid})">{b}{lighting}</g>'
+  s += moon_terrain(d, b, i, a, pal, ids, illuminated=bool(illumination))
 
   if plume:
     s = plume + s
@@ -903,9 +909,7 @@ def _moon(i: int, x: float, y: float, r: float, a: float, o, w: float, f: float,
       eyes += f'<g clip-path="url(#{cid})">{inner}</g>'
   s += group(f"rotate({tilt_deg} 0 -0.8)", halos + eyes)
   if illumination:
-    solar_clip = ids.i(f"solar_face{i}")
-    s += f'<clipPath id="{solar_clip}"><path d="{d}"/></clipPath>'
-    s += f'<g clip-path="url(#{solar_clip})">{group(f"rotate({-a})", illumination)}</g>'
+    s += f'<g clip-path="url(#{ids.i(f"m{i}")})">{group(f"rotate({-a})", illumination)}</g>'
   sc_s = r / 24 if sc == 1 else f"{r / 24 * sc:.4f}"
   return group(f"translate({x} {y}) rotate({a}) scale({sc_s})", s)
 
@@ -1039,6 +1043,24 @@ def _storm_interior(w: float, spin: float, pal: ThemePalette, detail: str) -> tu
   return body, ink, fringe
 
 
+# Projected radial distances are compressed to fit the medallion. The two
+# gossamer sheets overlap from the main ring to Amalthea's outer boundary.
+# https://pds-rings.seti.org/jupiter/jupiter_rings_table.html
+_MAIN_RING = Band(280, 295, 0, "peach", .20)
+_JOVIAN_DUST = (
+    Band(240, 280, 0, "slate_3", .05),   # diffuse inner halo
+    Band(250, 280, 0, "cut_shadow", .06),
+    Band(268, 280, 0, "blush", .07),
+    Band(280, 374, 0, "cut_shadow", .07),  # Thebe
+    Band(280, 342, 0, "ridge_dark", .07),  # Amalthea
+    _MAIN_RING,
+    Band(280, 285, 0, "slate_2", .17),
+    Band(286, 291, 0, "gold", .20),
+    Band(291, 294, 0, "sun_core", .46),
+    Band(294, 295, 0, "ridge_dark", .30),
+)
+
+
 class JupiterWallpaper(PlanetWallpaper):
   index = 5
   slug = "jupiter"
@@ -1079,6 +1101,8 @@ class JupiterWallpaper(PlanetWallpaper):
       id_prefix: str = "",
       anim: dict | None = None,
       include_cut: bool = True,
+      illumination: str = "",
+      screen_scale: float = 1.,
       orbit_phase: float = 0,
       sun: Sun = Sun(-35, .55),
   ) -> str:
@@ -1110,9 +1134,9 @@ class JupiterWallpaper(PlanetWallpaper):
     rotation = tau * f_slow / LOOP_FRAMES
     inner += _atmosphere(rotation, c_url, w, palette, ids, d_key, orbit_phase, sun=sun)
 
-    storm_sc = 1 if anim is None else anim["storm"]
+    storm_sc = 1 if anim is None else anim.get("storm", 1)
     if storm_sc > 0:
-      spin = 0 if anim is None else anim["spin"]
+      spin = 0 if anim is None else anim.get("spin", 0)
       storm_detail = "full" if hero else "orrery"
       ring_d, st = _storm_collar(w, spin, c_url, palette, storm_detail)
       ef = "translate(66 44) scale(1 .5)"
@@ -1181,7 +1205,11 @@ class JupiterWallpaper(PlanetWallpaper):
         + oval(0, 0, RADIUS, RADIUS, ids.url("jglow"))
     )
 
-    return p + inner + "</g>"
+    back, front = dust_rings(
+        _JOVIAN_DUST, .11, sun, palette, ids, screen_scale, main=_MAIN_RING,
+        fade=((240, 0), (271, .84), (280, 1), (295, 1), (341, .74), (374, 0)),
+    )
+    return p + back + inner + "</g>" + illumination + limb_outline(palette, screen_scale) + front
 
   def render_companions(
       self,

@@ -24,8 +24,8 @@ from ..base import FAST_FRAMES, LOOP_FRAMES, RADIUS, PlanetWallpaper
 from ..geometry import SYSTEM_FRAMES
 from ..lighting import Sun, subsolar_focus
 from ..orbits import orbit_frame
-from ..surface import SphereSurface, SurfaceMap, render_eye_pair
-from ..svg import SvgIds, group, oval, path, pts_d, render_cut_grad, strokes
+from ..surface import SphereSurface, SurfaceMap, moon_ground, moon_terrain, render_eye_pair
+from ..svg import SvgIds, group, oval, path, pts_d, render_cut_grad
 from ..theme import ThemePalette, mix
 
 STARS = (
@@ -101,32 +101,156 @@ def _q(v: float) -> float:
 
 def _luna_map(rot: float, pal: ThemePalette) -> str:
   m = SurfaceMap(rot, 0.68, radius=24, ink=pal.ink, ejecta_core=pal.ejecta_core)
-  m.patch([(-22, -14), (-10, -22), (8, -22), (19, -13), (10, -9), (-11, -10)], pal.frost, 0.68)
-  m.patch([(-18, 9), (-6, 6), (8, 9), (19, 6), (13, 19), (-10, 21), (-20, 14)], pal.chalk, 0.58)
-  m.patch([(-12, 12), (-2, 9), (10, 13), (6, 20), (-8, 19)], pal.blush_bright, 0.50)
+  # Broken highlands around the darker mare floors. Leave gaps at the
+  # limb for the underlying mineral gradient to show through.
+  m.patch([(-21, -11), (-13, -18), (-5, -21), (2, -19), (7, -21), (19, -13),
+           (17, -9), (12, -10), (8, -8), (1, -11), (-4, -9), (-15, -8)], pal.frost, .50)
+  m.patch([(-21, 5), (-14, 8), (-8, 5), (-2, 7), (3, 6), (8, 10), (15, 5),
+           (20, 7), (14, 16), (6, 20), (-4, 18), (-9, 21), (-18, 14)], pal.chalk, .44)
+  m.patch([(-14, 12), (-7, 9), (-1, 12), (3, 10), (12, 14), (7, 19),
+           (-2, 18), (-8, 19)], pal.blush_bright, .38)
   # Deep basaltic nearside maria with sharp ink relief
-  m.patch([(-18, -10), (-9, -15), (-2, -10), (-4, -3), (-14, -1)], pal.slate_2, 0.88)
-  m.patch([(-20, -2), (-12, -3), (-9, 6), (-18, 9), (-22, 2)], pal.ink, 0.78)
+  m.patch([(-19, -10), (-14, -12), (-11, -15), (-6, -14), (-2, -10), (-5, -4),
+           (-11, -3), (-14, -1), (-18, -4)], pal.slate_2, .88)
+  m.patch([(-22, -4), (-17, -7), (-12, -4), (-9, 3), (-13, 6), (-14, 9),
+           (-18, 8), (-22, 2)], pal.ink, .75)
+  m.patch([(-17, -5), (-13, -9), (-9, -8), (-11, -3), (-16, 3), (-20, 2)], pal.slate_3, .48)
   m.patch([(1, -12), (8, -14), (11, -8), (6, -3), (0, -5)], pal.slate_2, 0.86)
   m.patch([(4, -3), (12, -4), (14, 4), (7, 6), (2, 1)], pal.ink, 0.76)
   m.patch([(16, -6), (20, -7), (21, -1), (17, 1)], pal.slate_2, 0.88)
   m.patch([(10, 6), (14, 5), (16, 10), (11, 11)], pal.slate_3, 0.76)
+  # The scalloped Imbrium rim, a narrow bay, and the isolated Crisium basin.
+  m.line([(-16, -12), (-12, -14), (-11, -16), (-7, -15), (-3, -12)], 1.7, pal.ink, .69)
+  m.line([(-14, -14), (-11, -16.5), (-7, -15.6), (-5, -14)], .96, pal.ejecta_core, .88)
+  m.line([(-13, -12), (-10, -12), (-8, -10), (-5, -10)], .65, pal.slate_3)
+  m.dab(-14, -11.5, 1.8, pal.slate_2)
+  m.line([(-16, -11), (-14, -13), (-12, -12)], .94, pal.frost)
+  m.dab(18, -7, 3.8, pal.chalk, .70)
+  m.dab(18.4, -7.3, 3.2, pal.ink, .89, rough=.07)
+  m.dab(18, -7, 2.4, pal.slate_2, .85)
   # Bright Montes Apenninus & Rupes Altai scarps
   m.line([(-11, -3), (-5, -7), (0, -9.5)], 1.45, pal.blush_bright, 0.94)
   m.line([(-16, 1), (-12, 4), (-11, 7)], 0.95, pal.chalk, 0.76)
   m.line([(3, -8), (7, -10), (9, -6)], 0.85, pal.chalk, 0.70)
   m.line([(12, 7), (15, 11), (11, 15)], 0.75, pal.frost, 0.68)
+  for ridge in (
+      [(-22, 2), (-19, 7), (-16, 7), (-13, 10)],
+      [(-11, 16), (-8, 12), (-6, 13), (-4, 10)],
+      [(1, -12), (4, -15), (8, -15), (10, -12)],
+      [(10, 12), (14, 7), (16, 7), (19, 3)],
+  ):
+    m.line(ridge, 1.55, pal.slate_2, .74)
+    m.line(ridge, .86, pal.ejecta_core, .85, offset=.58)
   for x, y, r in (
       (-14, 10, 2.3), (-9, 14, 1.6), (12, -15, 2.0), (15, 9, 2.3), (-2, -17, 1.7),
       (8, 12, 1.9), (-16, -15, 1.8), (18, 4, 1.4), (1, 8, 1.7), (-6, 17, 1.3),
       (14, -1, 1.1), (-19, -7, 1.2), (6, -18, 1.4), (-12, 17, 1.1),
   ):
     m.pit(x, y, r, pal.chalk)
+  for x, y, r in ((-9, -18, .9), (-6, -19, 1.2), (-16, -2, .69), (-20, 5, .92),
+                  (-7, 10, .87), (6, 16, 1.23), (9, 16, .72), (18, 11, .95)):
+    m.pit(x, y, r, pal.frost)
   # Feathered Copernicus, Kepler & Tycho ejecta ray systems
   m.ejecta(-11, -1, 1.6, pal.blush_bright, [(-6, -3), (1, -7), (7, -2), (5, 5), (-5, 6), (-8, 2)])
   m.ejecta(2, 15, 2.2, pal.blush_bright, [(-13, -5), (-9, -14), (1, -16), (10, -9), (13, 2), (3, 7), (-7, 6), (-4, -10)])
   m.ejecta(-17, 3, 1.1, pal.frost, [(-4, -2), (2, -5), (5, 1), (0, 5)])
+  m.line([(-.4, 14), (1, 12.9), (3, 12.8), (4.4, 14)], .83, pal.slate_2, .84)
+  m.dab(2.1, 14.9, 1.38, pal.slate_2, .92, rough=.07)
+  m.dab(2, 15, .64, pal.ejecta_core)
   return "".join(m.ink)
+
+
+def _atlas_ink(m: SphereSurface, pal: ThemePalette) -> None:
+  """Inland water, folded ranges and broken pen lines on the shared coastline."""
+  water = mix(pal.blue, pal.ink, .48)
+  # Sand seas taper into rock and scrub. Keep the long ridges grouped into
+  # small fields rather than filling whole continents with uniform hatching.
+  for lon, lat, span, tilt in (
+      (-6, 22, 14, 2), (8, 26, 11, -.6), (22, 22, 11, -3),
+      (44, 20, 8, -1), (21, -23, 9, 2), (96, 42, 16, -2),
+      (-111, 32, 8, 1), (128, -24, 9, 3), (137, -27, 8, -1),
+  ):
+    for i in range(2 + span % 4):
+      length = span * (.84 + .35 * sin(lon + 2 * i))
+      cx = lon + 1.6 * cos(i + lat)
+      dune = [(cx + u * length, lat + i * 1.45 - 2 + tilt * u + .72 * sin(5 * u + i * .55 + lon))
+              for u in (-.5, -.2, .1, .35, .5)]
+      m.line(dune, 3.6, pal.ridge_dark, .44, steps=3)
+      m.line([(x, y + .38) for x, y in dune], 1.9, pal.gold, .9, steps=3)
+
+  for coast in (NORTH_AMERICA, SOUTH_AMERICA, EURASIA, AFRICA, AUSTRALIA):
+    m.line(coast + [coast[0]], 2.4, pal.ink, .68, steps=3)
+
+  # Thin peninsulas, small islands and island chains.
+  for island in (
+      [(-85, 22), (-81, 23), (-74, 20), (-78, 20)],
+      [(-74, 19), (-71, 20), (-68, 19), (-71, 18)],
+      [(-24, 65), (-19, 67), (-14, 65), (-19, 63)],
+      [(9, 44), (13, 44), (18, 40), (16, 40), (16, 38), (11, 42)],
+      [(12, 38), (15, 38), (15, 36)],
+      [(8, 41), (10, 41), (9, 39), (8, 39)],
+      [(109, 2), (116, 6), (119, 2), (116, -3), (110, -2)],
+      [(120, 18), (123, 16), (122, 12), (120, 14)],
+      [(122, 8), (126, 10), (125, 6)],
+      [(131, -1), (139, -3), (145, -4), (150, -9), (141, -8), (137, -5)],
+      [(144, -41), (148, -41), (147, -44)],
+  ):
+    m.patch(island, pal.green, .9, steps=3)
+    m.line(island + [island[0]], 1.8, pal.ink, .68, steps=3)
+
+  # Red Sea rift kept tucked cleanly inside the Arabian-African gap without slashing across Sinai.
+  for shore in (
+      [(-95, 60), (-89, 64), (-79, 60), (-80, 52), (-86, 55), (-93, 56)],
+      [(-92, 47), (-88, 49), (-84, 47), (-87, 46)],
+      [(-87, 46), (-86, 44), (-87, 41), (-88, 43)],
+      [(-84, 46), (-81, 45), (-82, 43), (-84, 44)],
+      [(14, 55), (19, 56), (21, 62), (25, 65), (23, 60), (28, 60), (22, 55)],
+      [(28, 42), (33, 46), (41, 42), (37, 41)],
+      [(47, 46), (51, 47), (53, 40), (51, 37), (49, 41)],
+      [(33.8, 27.6), (36.8, 24.4), (40.2, 18.0), (42.8, 12.8), (40.8, 13.4), (37.2, 20.8), (34.4, 25.8)],
+      [(31, 0), (34, 0), (34, -2), (32, -3)],
+      [(29, -3), (30, -6), (31, -9), (29, -7)],
+      [(34, -10), (35, -12), (35, -14), (34, -13)],
+  ):
+    m.patch(shore, water, .95, steps=3)
+    m.line(shore[:3], 1.4, pal.ice, .85, steps=3)
+
+  # Amazon and tributaries, Mississippi, Nile, Congo and Yangtze.
+  for river in (
+      [(-74, -6), (-72, -4), (-66, -3), (-61, -3.5), (-56, -2), (-51, -1)],
+      [(-68, 1), (-65, 0), (-64, -2), (-61, -3.5)],
+      [(-64, -10), (-63, -7), (-60, -5), (-58, -3)],
+      [(-95, 47), (-91, 43), (-91, 39), (-89, 36), (-91, 32), (-90, 29)],
+      [(32, 0), (30, 7), (33, 15), (31, 19), (33, 24), (31, 30), (30, 31)],
+      [(38, 12), (36, 15), (33, 15)],
+      [(-10, 11), (-5, 15), (-2, 17), (2, 14), (4, 10), (6, 6)],
+      [(26, -11), (25, -1), (21, 2), (17, 0), (15, -4), (12, -6)],
+      [(94, 34), (99, 28), (104, 29), (108, 31), (112, 29), (118, 31), (122, 31)],
+  ):
+    m.line(river, 2.6, water, .88, steps=3)
+    m.line([(lo, la + .4) for lo, la in river], 1.1, pal.ice, .95, steps=3)
+
+  # Leave breaks between peaks. The opposing strokes read as a cut along
+  # the ridge even when the highlight and lowlands share a theme colour.
+  for ridge in (
+      [(-129, 60), (-122, 55), (-119, 51), (-114, 48), (-115, 44), (-109, 42), (-106, 36)],
+      [(-76, -4), (-75, -12), (-70, -16), (-68, -23), (-70, -30), (-70, -36), (-72, -45)],
+      [(5, 45), (9, 47), (13, 46), (16, 47)],
+      [(71, 34), (76, 35), (80, 31), (84, 30), (87, 27), (93, 29), (97, 28), (99, 24)],
+      [(-10, 30), (-6, 32), (1, 33), (8, 35)],
+      [(14, 19), (16, 20), (17, 22), (19, 22)],
+      [(36, 13), (39, 9), (37, 5), (38, 1), (36, -4)],
+      [(31, -20), (30, -25), (29, -28), (26, -31)],
+      [(9, 61), (13, 64), (16, 67), (20, 69)],
+      [(59, 51), (59, 58), (60, 62), (64, 67)],
+      [(92, 50), (99, 52), (106, 51), (116, 54), (121, 56)],
+      [(146, -18), (148, -25), (151, -29), (148, -36)],
+  ):
+    m.line(ridge, 9, pal.ink, .28, steps=3)
+    m.line(ridge, 3.5, pal.ink, .66, steps=3)
+    for i, (lo, la) in enumerate(ridge[1:-1]):
+      m.line([(lo - 2, la - 2), (lo - .8, la + 1), (lo + 1.6, la - i % 2)],
+             2.8, pal.frost if abs(la) > 26 else pal.gold, .95, steps=3)
 
 
 def _earth_surface(w_slow: float, pal: ThemePalette, detail: str, sun: Sun) -> str:
@@ -144,8 +268,16 @@ def _earth_surface(w_slow: float, pal: ThemePalette, detail: str, sun: Sun) -> s
       sun_dir=(cos(sa), sin(sa)),
   )
 
-  # Delicate feathered turquoise coastal shelves beneath major continents
+  # Curls of reflected light on the open ocean, masked by the continents.
   if hero:
+    for lo, la, span in (
+        (-161, 28, 35), (-178, -26, 56), (-129, -8, 20), (-49, 40, 25),
+        (-34, -14, 33), (52, -22, 39), (82, -6, 20), (152, 5, 26),
+    ):
+      for dx, dy, width in ((0, 0, 2.7), (6, -2, 1.3), (-5, 1.8, 1.2)):
+        m.line([(lo + dx + u * (span - abs(dx) * 2), la + dy + 2.5 * sin(pi * u + lo))
+                for u in (0, .3, .6, .8, 1)], width, pal.ice, .48, steps=3)
+    # Delicate feathered turquoise coastal shelves beneath major continents
     for poly in (NORTH_AMERICA, SOUTH_AMERICA, AFRICA, EURASIA, AUSTRALIA):
       m.line(poly + [poly[0]], 5.6, pal.ice, 0.24, steps=4)
 
@@ -185,29 +317,41 @@ def _earth_surface(w_slow: float, pal: ThemePalette, detail: str, sun: Sun) -> s
   m.patch(ANTARCTIC_CAP, pal.frost, 0.94, steps=3)
 
   if hero:
-    # Subtle Sahara wind-swept dune striations
-    m.line([(-8, 24), (8, 25), (22, 21)], 1.6, pal.peach, 0.36)
-    m.line([(-4, 19), (12, 20), (24, 17)], 1.4, pal.peach, 0.32)
-    # Snow-dusted mountain ridge dry-brush spines (Rockies, Andes, Alps, Himalayas/Tibet)
-    m.line([(-124, 58), (-114, 48), (-108, 36), (-102, 24)], 3.8, pal.frost, 0.62)
-    m.line([(-76, -4), (-72, -18), (-70, -34), (-69, -46)], 3.6, pal.frost, 0.66)
-    m.line([(5, 46), (12, 47), (18, 45)], 2.8, pal.frost, 0.56)
-    m.line([(72, 34), (84, 29), (98, 28), (106, 32)], 5.0, pal.frost, 0.78)
+    # Delta, eastern highlands and the edge of the Kalahari.
+    m.patch([(29, 31), (31, 29), (32, 31)], rainforest, .75)
+    m.patch([(35, 13), (40, 13), (41, 8), (37, 6), (34, 8)], rainforest, .49)
+    m.patch([(15, -17), (21, -16), (27, -20), (23, -28), (18, -27)], pal.gold, .53)
+    _atlas_ink(m, pal)
     m.line([(-126, 68), (-88, 64), (-66, 50)], 2.6, pal.ice, 0.44)
     m.line([(26, 64), (68, 68), (122, 66)], 2.6, pal.frost, 0.44)
+  return "".join(m.ink)
 
-    # Nightside golden city-light constellations driven by true live 3D N·L
-    if pal.mode == "dark":
-      for lo, la, wt in CITY_LIGHTS:
-        x, y, z = m.project(lo, la)
-        if z < 0.06:
-          continue
-        dot = (x * sx_l + y * sy_l) / RADIUS + z * sz_l
-        night = max(0.0, min(1.0, (-dot - 0.08) / 0.38))
-        if night > 0.08:
-          m.dab(lo, la, 1.35 * wt, pal.gold, 0.88 * night, rough=0.10)
-          if wt >= 1.1:
-            m.dab(lo, la, 0.65 * wt, pal.sun_core, 0.94 * night, rough=0.08)
+
+def _earth_city_lights(w_slow: float, pal: ThemePalette, sun: Sun) -> str:
+  """Post-lighting nightside city-light constellations glowing cleanly above the terminator."""
+  if pal.mode != "dark":
+    return ""
+  sa = radians(sun.angle)
+  sx_l = cos(sa) * sun.lateral
+  sy_l = sin(sa) * sun.lateral
+  sz_l = sun.elevation
+  m = SphereSurface(
+      w_slow,
+      radius=RADIUS,
+      ink=pal.ink,
+      ejecta_core=pal.ejecta_core,
+      axial_pitch_deg=18.0,
+      sun_dir=(cos(sa), sin(sa)),
+  )
+  for lo, la, wt in CITY_LIGHTS:
+    x, y, z = m.project(lo, la)
+    if z < 0.08:
+      continue
+    dot = (x * sx_l + y * sy_l) / RADIUS + z * sz_l
+    night = max(0.0, min(1.0, (-dot - 0.06) / 0.28))
+    if night > 0.06:
+      m.dab(lo, la, 1.55 * wt, pal.gold, 0.42 * night, rough=0.10)
+      m.dab(lo, la, 0.72 * wt, pal.sun_core, 0.94 * night, rough=0.08)
   return "".join(m.ink)
 
 
@@ -238,7 +382,7 @@ def _cloud_comma_arc(lon0_deg: float, lat_deg: float, span_deg: float, half_w: f
   hero = detail == "hero"
   sa = radians(sun.angle)
   m = SphereSurface(w_slow, radius=RADIUS, ink=pal.ink, ejecta_core=pal.ejecta_core, axial_pitch_deg=18.0, sun_dir=(cos(sa), sin(sa)))
-  n = 14 if hero else 7
+  n = 13 if hero else 7
   knots = []
   sh_knots = []
   wisp_a = []
@@ -259,10 +403,17 @@ def _cloud_comma_arc(lon0_deg: float, lat_deg: float, span_deg: float, half_w: f
   # Soft layered cloud billow puffs + sunlit ribbon crest
   m.line(knots, half_w * 1.48, pal.frost, 0.36, steps=4)
   if hero:
-    for idx in (2, 5, 8, 11):
-      if idx < len(knots):
-        pl, pa = knots[idx]
-        m.dab(pl, pa, 2.8 + 0.30 * half_w, pal.frost, 0.26, rough=0.16)
+    # Soft cool marine cloud-underbelly shading + scalloped sunlit crest.
+    hems = [(lo, la + sin(idx * 2.1) * .8 - 1.6) for idx, (lo, la) in enumerate(knots)]
+    m.line(hems, 2.2, mix(pal.slate_2, pal.ink, 0.42), .24, steps=3)
+    for idx, height in ((2, 2.5), (5, 4.0), (7, 3.2), (10, 2.1)):
+      pl, pa = knots[idx]
+      x0, y0 = knots[idx - 1]
+      x1, y1 = knots[idx + 1]
+      crest = [(x0, y0), (x0 + 1, y0 + .6 * height), (pl - 1, pa + height),
+               (x1 - 1, y1 + .7 * height), (x1, y1)]
+      m.patch(crest, pal.frost, .48, steps=3)
+      m.line(crest, 1.6, pal.catchlight, .78, steps=3)
     if len(wisp_a) >= 2:
       m.line(wisp_a, half_w * 0.68, pal.cut_highlight, 0.44, steps=4)
     if len(wisp_b) >= 2:
@@ -284,7 +435,7 @@ def _spiral_cyclone(lon0_deg: float, lat_deg: float, deg_r: float, w_slow: float
   sh_dlo, sh_dla, sh_day = _cloud_shadow_offset(m, lon0_deg, lat_deg, sun, 2.4)
   if sh_day > 0.02:
     m.dab(lon0_deg + sh_dlo, lat_deg + sh_dla, deg_r * 1.10, pal.ink, 0.18 * fade * sh_day, rough=0.15)
-  m.dab(lon0_deg, lat_deg, deg_r * 1.02, pal.frost, 0.40 * fade, rough=0.16)
+  m.dab(lon0_deg, lat_deg, deg_r * 1.02, pal.frost, 0.22 * fade, rough=0.16)
   # Sweeping organic frontal comma tail feeding into the eyewall
   tail_knots = [
       (lon0_deg - 28.0, lat_deg - 11.0),
@@ -305,10 +456,14 @@ def _spiral_cyclone(lon0_deg: float, lat_deg: float, deg_r: float, w_slow: float
     knots = []
     for j in range(11):
       u = j / 10.0
-      t = arm - 2.0 * w_slow + phase + u * span
+      # Both storms are north of the equator. Positive latitude projects
+      # upward, so inward-winding rain bands turn counterclockwise.
+      t = arm + 2.0 * w_slow + phase - u * span
       r = deg_r * (0.20 + 0.90 * (u ** 0.95))
       knots.append((lon0_deg + r * cos(t) / clat, lat_deg + r * sin(t)))
+    m.line([(lo + sh_dlo * 0.55, la + sh_dla * 0.55) for lo, la in knots], wid + 1.8, mix(pal.slate_2, pal.ink, 0.46), .20 * fade, steps=4)
     m.line(knots, wid, col, op * fade, steps=4)
+    m.line(knots[4:], 1.6, pal.catchlight, .88 * fade, steps=4)
   m.dab(lon0_deg, lat_deg, deg_r * 0.23, pal.blue, 0.56 * fade, rough=0.07)
   m.dab(lon0_deg, lat_deg, deg_r * 0.13, pal.ink, 0.58 * fade, rough=0.06)
   return "".join(m.ink)
@@ -348,6 +503,7 @@ def _aurora_borealis(w_fast: float, pal: ThemePalette, ids: SvgIds) -> str:
       "</linearGradient>"
   )
   out = [defs]
+  mode_scale = 1.0 if pal.mode == "dark" else 0.46
   for gid, ang0, span, amp1, amp2, ph, op in (
       (gid1, -pi * 0.74, pi * 0.48, 19.0, 4.8, 0.0, 0.78),
       (gid2, -pi * 0.69, pi * 0.40, 24.0, 5.8, 1.8, 0.66),
@@ -362,7 +518,7 @@ def _aurora_borealis(w_fast: float, pal: ThemePalette, ids: SvgIds) -> str:
       r_top = 222.5 + amp1 * env + amp2 * sin(t * 13.0 - w_fast + ph) * env
       bot.append((220.5 * cos(ang), 220.5 * sin(ang)))
       top.append((r_top * cos(ang), r_top * sin(ang)))
-    out.append(path(pts_d(top + bot[::-1]), f"url(#{gid})", op))
+    out.append(path(pts_d(top + bot[::-1]), f"url(#{gid})", op * mode_scale))
 
   # Feathered vertical silk fold ribbons inside the north curtain
   for k in range(13):
@@ -382,7 +538,7 @@ def _aurora_borealis(w_fast: float, pal: ThemePalette, ids: SvgIds) -> str:
       fold_l.append((r * cx_a + (sway - hw) * nx, r * cy_a + (sway - hw) * ny))
       fold_r.append((r * cx_a + (sway + hw) * nx, r * cy_a + (sway + hw) * ny))
     col = pal.green if k % 3 == 0 else (pal.mint if k % 3 == 1 else pal.ice)
-    out.append(path(pts_d(fold_l + fold_r[::-1]), col, _q(0.42 * pulse)))
+    out.append(path(pts_d(fold_l + fold_r[::-1]), col, _q(0.42 * pulse * mode_scale)))
 
   # Delicate gradient-faded southern Aurora Australis shimmer
   sb, st = [], []
@@ -393,7 +549,7 @@ def _aurora_borealis(w_fast: float, pal: ThemePalette, ids: SvgIds) -> str:
     r_out = 221.8 + 11.5 * env + 3.0 * sin(t * 9.0 + w_fast) * env
     sb.append((220.5 * cos(ang), 220.5 * sin(ang)))
     st.append((r_out * cos(ang), r_out * sin(ang)))
-  out.append(path(pts_d(st + sb[::-1]), f"url(#{gid_s})", 0.72))
+  out.append(path(pts_d(st + sb[::-1]), f"url(#{gid_s})", 0.72 * mode_scale))
   return "".join(out)
 
 
@@ -480,15 +636,37 @@ class EarthWallpaper(PlanetWallpaper):
         (28, -14, 56, 9.2, 10.0),
         (-62, -20, 48, 8.0, -7.0),
     )
-    for lo, la, sp_deg, hw, cv in (cloud_specs if hero else cloud_specs[:5]):
-      inner += _cloud_comma_arc(lo, la, sp_deg, hw, cv, w_slow, palette, d_key, sun)
+    # Keep the five principal fronts at the same weight in both views.
+    # The smaller banks should recede into the ocean when the globe shrinks.
+    def fronts(specs):
+      return "".join(_cloud_comma_arc(*spec, w_slow, palette, d_key, sun) for spec in specs)
 
+    inner += fronts(cloud_specs[:5])
     if hero:
-      inner += _spiral_cyclone(-42, 20, 12.2, w_slow, palette, 0.4, sun)
-      inner += _spiral_cyclone(138, 22, 10.8, w_slow, palette, 2.6, sun)
+      inner += f'<g opacity=".67">{fronts(cloud_specs[5:])}</g>'
+      inner += _spiral_cyclone(-42, 20, 11.0, w_slow, palette, 0.4, sun)
+      inner += _spiral_cyclone(138, 22, 9.5, w_slow, palette, 2.6, sun)
       # Subtle atmospheric Rayleigh envelope hugging the planet disc.
       inner += f'<circle r="{RADIUS - 2}" fill="none" stroke="{palette.ice}" stroke-width="3.6" stroke-opacity="0.26"/>'
     return p + inner + "</g>"
+
+  def render_emissive(
+      self,
+      f_fast: float,
+      f_slow: float,
+      palette: ThemePalette,
+      *,
+      detail: str = "hero",
+      id_prefix: str = "",
+      sun: Sun | None = None,
+  ) -> str:
+    del f_fast
+    if palette.mode != "dark" or detail not in ("hero", "full") or sun is None:
+      return ""
+    ids = SvgIds(id_prefix)
+    w_slow = tau * f_slow / self.surface_frames
+    lights = _earth_city_lights(w_slow, palette, sun)
+    return f'<g clip-path="url(#{ids.i("ball")})">{lights}</g>' if lights else ""
 
   def render_companions(
       self,
@@ -510,24 +688,9 @@ class EarthWallpaper(PlanetWallpaper):
     y += h * (1 - cos(w)) + j * sin(w)
     rot = 6.0 * sin(w)
     terrain = _luna_map(rot, palette)
-    rim_id = ids.i("rim0")
     mid = ids.i("m0")
-    s = path(LUNA_D, palette.ink)
-    rim_g = (
-        f'<linearGradient id="{rim_id}" gradientUnits="userSpaceOnUse" '
-        f'x1="-17" y1="17" x2="17" y2="-17" gradientTransform="rotate({-a})">'
-        f'<stop offset="0" stop-color="{palette.rim_light}" stop-opacity="0"/>'
-        f'<stop offset=".55" stop-color="{palette.rim_light}" stop-opacity="0"/>'
-        f'<stop offset="1" stop-color="{palette.rim_light}" stop-opacity=".9"/>'
-        "</linearGradient>"
-    )
-    lighting = (
-        group(f"rotate({-a})", f'<rect x="-26" y="-26" width="52" height="52" fill="{ids.url("shade")}"/>')
-        + strokes(LUNA_D, f"url(#{rim_id})", 2.4)
-    )
-    if illumination:
-      rim_g, lighting = "", ""
-    s += rim_g + f'<clipPath id="{mid}"><path d="{LUNA_D}"/></clipPath><g clip-path="url(#{mid})">{terrain}{lighting}</g>'
+    s = moon_ground(LUNA_D, ids.i("ground0"), palette, mix(palette.frost, palette.chalk, .17), .58)
+    s += moon_terrain(LUNA_D, terrain, 0, a, palette, ids, illuminated=bool(illumination))
     gx = -1.35 + 0.55 * sin(w)
     gy = 0.72 + 0.28 * cos(2 * w)
     s += render_eye_pair(

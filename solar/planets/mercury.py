@@ -10,7 +10,7 @@ Features (matching Jupiter's flat-cutout + dry-brush standard):
 - Lobate thrust-fault scarps (Discovery, Enterprise, Beagle, Carnegie &
   Adventure Rupes) pairing cast-shadow faces with sunlit cliff crests.
 - Softened graphite-slate crater hierarchy with off-center multi-peak ridges,
-  low-reflectance halos, bright pyroclastic hollows, secondary crater chains,
+  low-reflectance halos, bright irregular hollows, secondary crater chains,
   and branching feathered ray systems (Kuiper, Debussy, Hokusai & Basho).
 - Sweeping gossamer 5-filament sodium plasma tail with coma glow and drifting
   resonant sparkles (8 s fast clock).
@@ -84,7 +84,7 @@ MICRO_PITS = tuple(
     for j in range(38)
 )
 
-# Subtle bright pyroclastic hollows (volatile-loss bright rims & floors)
+# Bright, shallow depressions. The origin of Mercury's hollows is uncertain.
 HOLLOWS = (
     (-34, 21, 1.8), (-19, 31, 1.6), (-14, 20, 1.5),
     (132, -2, 2.0), (141, -11, 1.6), (-114, 15, 1.7),
@@ -172,6 +172,34 @@ def _sodium_tail(w_fast: float, f_fast: float, pal: ThemePalette, ids: SvgIds) -
   return "".join(out)
 
 
+def _crater_ink(m: SphereSurface, lon: float, lat: float, radius: float, tint: str) -> None:
+  """Scratch the shaded wall and fan short ejecta strokes over the apron."""
+  _, _, depth = m.project(lon, lat)
+  if depth <= 0:
+    return
+  fade = min(1., depth / .25)
+  sun_angle, _ = m._sun_screen_angle_on_cap(lon, lat)
+  basis = m._tangent_basis(lon, lat)
+  # The fan stays on the rock. Sunlight picks out different facets as the
+  # terrain rotates. Each stroke is projected through the same cap as its rim.
+  for j in range(21):
+    angle = lon + j * tau / 21 + .07 * sin(3 * j + lat)
+    sunlight = cos(angle - sun_angle)
+    end = 1.39 + .23 * sin(j * 1.5 + lat) + .17 * cos(j + lon)
+    color = tint if sunlight > 0 else m.ink_color
+    chain = [m._rot_vec(*m._cap_vec(*basis, radians(radius * scale), angle + bend))
+             for scale, bend in ((1.03, .05), ((1.03 + end) / 2, .03), (end, -.04))]
+    m._emit_chain_ribbon(chain, 2.3, color, .68 * fade * abs(sunlight))
+    if sunlight > 0:
+      hatch = [m._rot_vec(*m._cap_vec(*basis, radians(radius * scale), angle + bend))
+               for scale, bend in ((.52, -.18), (.72, -.08), (.94, 0))]
+      m._emit_chain_ribbon(hatch, 2.2, m.ink_color, .92 * fade * sunlight)
+  for offset, size, color in ((0, .78, m.ink_color), (pi, .53, tint)):
+    chain = m._cap_arc_chain(lon, lat, radius * size, sun_angle + offset - 1.05, 1.95,
+                             n=12, seed=lon)
+    m._emit_chain_ribbon(chain, 1.7, color, .65 * fade)
+
+
 def _mercury_surface(w_slow: float, pal: ThemePalette, detail: str, sun: Sun) -> str:
   hero = detail == "hero"
   sa = radians(sun.angle)
@@ -197,6 +225,20 @@ def _mercury_surface(w_slow: float, pal: ThemePalette, detail: str, sun: Sun) ->
 
   # Subtle ancient buried ghost craters in the smooth volcanic plains
   if hero:
+    # Fluted scarps and fine, broken ridges in the intercrater plains.
+    for ridge in (
+        [(-177, 14), (-158, 19), (-151, 16), (-144, 18), (-138, 27)],
+        [(-168, -24), (-151, -16), (-136, -18), (-117, -15)],
+        [(-116, 32), (-98, 28), (-89, 21), (-80, 20), (-74, 23)],
+        [(-77, -10), (-63, -14), (-49, -11), (-38, -16)],
+        [(-6, -32), (3, -29), (14, -19), (24, -22), (36, -14)],
+        [(5, 54), (14, 39), (28, 35), (34, 31)],
+        [(35, -4), (52, 2), (63, 2), (73, 6), (77, 14)],
+        [(88, 28), (98, 18), (117, 14), (124, 8)],
+        [(131, -32), (144, -29), (155, -34), (178, -30)],
+    ):
+      m.scarp(ridge, 3.8, pal.chalk_mauve, pal.ink, .82, steps=4)
+      m.line([(lo - 2, la + 1.2) for lo, la in ridge], 1.6, pal.chalk, .5, steps=4)
     for lo, la, dr in GHOST_CRATERS:
       m.dab(lo, la, dr, pal.chalk_mid, 0.16, rough=0.08)
       m._emit_chain_ribbon(
@@ -211,33 +253,48 @@ def _mercury_surface(w_slow: float, pal: ThemePalette, detail: str, sun: Sun) ->
   # Callisto-grade multi-ring impact basins: Caloris, Rembrandt, Beethoven, Tolstoj & Rachmaninoff
   m.basin(-26, 26, 17.2, pal.chalk_mauve, pal.chalk, rings=(1.32, 1.72, 2.08), opacity=0.62)
   if hero:
+    # Subtle volcanic smooth-plain infill inside Caloris floor so it reads as geology, not an iris
+    m.dab(-26.4, 25.8, 12.6, mix(pal.chalk_mid, pal.chalk_mauve, 0.45), 0.34, rough=0.14)
     # Broken dry-brush Montes Caloris massif ring arcs framing the basin rim
     for st, sp in ((0.2, 0.95), (1.45, 0.72), (2.45, 1.1), (3.85, 0.85), (5.05, 0.76)):
       m._emit_chain_ribbon(
           m._cap_arc_chain(-26, 26, 21.8, st, sp, n=14, rough=0.09, seed=st * 3.0),
           4.2, pal.blush_bright, 0.42, taper_pow=0.58,
       )
-    # Beveled radial Pantheon Fossae spider troughs + terraced Apollodorus hub
+    # Asymmetrical beveled Pantheon Fossae graben troughs + offset Apollodorus crater
+    graben_col = mix(pal.chalk_dark, pal.ink, 0.50)
+    hub_lo, hub_la = -24.2, 27.4
     fossae = (
-        (0.14, 2.4, 15.6, 0.12),
-        (0.76, 2.8, 12.8, -0.09),
-        (1.42, 2.2, 14.4, 0.08),
-        (2.12, 3.2, 11.8, -0.11),
-        (2.86, 2.6, 15.0, 0.10),
-        (3.58, 3.0, 11.2, -0.07),
-        (4.32, 2.5, 14.2, 0.09),
-        (5.16, 2.8, 13.0, -0.08),
+        (0.14, 2.8, 15.2, 0.14),
+        (0.82, 3.6, 11.8, -0.10),
+        (1.48, 2.6, 14.0, 0.09),
+        (2.18, 4.2, 10.6, -0.12),
+        (2.90, 3.0, 14.6, 0.11),
+        (3.64, 3.8, 10.8, -0.08),
+        (4.38, 2.8, 13.4, 0.10),
+        (5.22, 3.6, 12.2, -0.09),
     )
-    for ang, r0, r1, bend in fossae:
+    for idx_f, (ang, r0, r1, bend) in enumerate(fossae):
       mid_r = 0.5 * (r0 + r1)
       pts = [
-          (-26 + r0 * cos(ang), 26 + r0 * sin(ang)),
-          (-26 + mid_r * cos(ang + bend), 26 + mid_r * sin(ang + bend) * 0.92),
-          (-26 + r1 * cos(ang - bend * 0.4), 26 + r1 * sin(ang - bend * 0.4) * 0.90),
+          (hub_lo + r0 * cos(ang), hub_la + r0 * sin(ang)),
+          (hub_lo + mid_r * cos(ang + bend), hub_la + mid_r * sin(ang + bend) * 0.92),
+          (hub_lo + r1 * cos(ang - bend * 0.4), hub_la + r1 * sin(ang - bend * 0.4) * 0.90),
       ]
-      m.line(pts, 1.9, pal.ink, 0.48, steps=4)
-      m.line([(lo + 0.5, la - 0.4) for lo, la in pts], 0.9, pal.chalk, 0.34, steps=4)
-    m.crater(-26, 26, 3.1, pal.chalk, terraced=True, opacity=0.84)
+      m.line(pts, 1.55, graben_col, 0.38, steps=4)
+      m.line([(lo + 0.45, la - 0.35) for lo, la in pts], 0.85, pal.chalk, 0.34, steps=4)
+      # Irregular branching secondary graben rather than uniform wheel spokes.
+      for b_idx, (angle, length) in enumerate(((ang - .21, r1 * .84), (ang + .31, r1 * .94))):
+        if (idx_f + b_idx) % 3 == 0:
+          continue
+        start = r0 + .55 * (1 + cos(7 * angle)) * (mid_r - r0)
+        fork = [(hub_lo + r * cos(angle + v), hub_la + .94 * r * sin(angle + v))
+                for r, v in ((start, bend), ((start + length) / 2, 0), (length, -bend * .35))]
+        m.line(fork, 1.25, graben_col, .34, steps=3)
+      if idx_f % 2 == 0:
+        chain = m._cap_arc_chain(-26, 26, r1 + 1.4, ang, .52, n=9, seed=ang)
+        m._emit_chain_ribbon(chain, 1.3, graben_col, .42)
+    m.crater(hub_lo, hub_la, 2.7, pal.chalk, floor_col=mix(pal.chalk_dark, pal.ink, 0.45), central_peak=False, terraced=True, opacity=0.76)
 
   m.basin(136, -6, 13.2, pal.chalk_mid, pal.chalk, rings=(1.32, 1.74), opacity=0.58)
   m.basin(-118, 12, 11.4, pal.chalk_dark, pal.chalk_mauve, rings=(1.30, 1.66), opacity=0.56)
@@ -261,6 +318,8 @@ def _mercury_surface(w_slow: float, pal: ThemePalette, detail: str, sun: Sun) ->
     if hero and idx % 2 == 0:
       m.dab(lo, la, dr * 1.48, lrm_halo, 0.24, rough=0.14)
     m.crater(lo, la, dr, tint, floor_col=soft_floor, central_peak=False, terraced=True, opacity=0.86)
+    if hero:
+      _crater_ink(m, lo, la, dr, tint)
     if hero and dr >= 6.6:
       m.dab(lo + dr * 0.16, la - dr * 0.10, dr * 0.16, tint, 0.66, rough=0.10)
       m.dab(lo - dr * 0.18, la + dr * 0.12, dr * 0.11, pal.chalk, 0.54, rough=0.12)
@@ -269,10 +328,11 @@ def _mercury_surface(w_slow: float, pal: ThemePalette, detail: str, sun: Sun) ->
   if hero:
     for lo, la, dr, tint_attr in MICRO_PITS:
       m.crater(lo, la, dr, getattr(pal, tint_attr), floor_col=soft_floor, opacity=0.64)
-    # Bright pyroclastic hollows unique to Mercury
+    # Broken clusters of bright hollows rather than one smooth highlight.
     for lo, la, dr in HOLLOWS:
-      m.dab(lo, la, dr * 1.4, pal.gold, 0.26, rough=0.18)
-      m.dab(lo, la, dr, pal.ejecta_core, 0.72, rough=0.16)
+      m.dab(lo, la, dr * 1.55, pal.ice, .26, rough=.18)
+      for dx, dy, size in ((0, 0, .72), (.88, .42, .44), (-.67, -.53, .34)):
+        m.dab(lo + dx * dr, la + dy * dr, size * dr, pal.ejecta_core, .9, rough=.22)
     # Delicate secondary crater chains radiating from Caloris and Kuiper
     for lo0, la0, dlo, dla, cr in (
         (-10, 34, 6, 4.2, 1.3),
@@ -300,6 +360,15 @@ def _mercury_surface(w_slow: float, pal: ThemePalette, detail: str, sun: Sun) ->
         -66, -28, 3.8, pal.gold,
         [(-18, -6), (-8, -18), (12, -16), (20, 2), (10, 16), (-14, 12)],
     )
+    # Broken fragments of bright material sprayed along the longer rays.
+    for lo, la, angle in ((34, 20, 1.4), (-128, -4, -.95), (82, 54, 2.0), (-66, -28, -.93)):
+      basis = m._tangent_basis(lo, la)
+      for i in range(19):
+        a = angle + .08 * sin(i * 5) + .11 * cos(i)
+        start = 5.5 + 1.4 * i
+        streak = [m._rot_vec(*m._cap_vec(*basis, radians(start + span), a))
+                  for span in (0, 1, 2.6 + sin(i * 7))]
+        m._emit_chain_ribbon(streak, 3.1 - .08 * i, pal.ejecta_core, .9 - .032 * i)
   return "".join(m.ink)
 
 

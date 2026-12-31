@@ -10,12 +10,14 @@ from unittest import mock
 from solar.catalog import get_wallpaper
 from solar.encode import (
     _build_encode_cmd,
+    build_intro_mp4,
     build_loop_mp4,
     clear_encoder_cache,
     detect_vaapi_device,
     resolve_encoder,
 )
 from solar.install import install_wallpapers
+from solar.nebula import FLOW_FRAMES
 from solar.raster import has_native_rsvg, rasterize_svg_png, render_svg_raw_bgr0
 from solar.theme import load_theme
 
@@ -59,6 +61,21 @@ class EncodeTests(unittest.TestCase):
     self.assertNotIn("-level:v", vaapi_cmd)
     vf = vaapi_cmd[vaapi_cmd.index("-vf") + 1]
     self.assertLess(vf.index("setparams="), vf.index("hwupload"))
+
+  def test_only_overview_loop_uses_finer_vaapi_quantization(self) -> None:
+    palette = load_theme("catppuccin")
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        mock.patch("solar.encode.detect_vaapi_device", return_value="/dev/dri/renderD129"),
+        mock.patch("solar.encode._encode_raw_stream") as stream,
+    ):
+      for slug, build, qp in (("solar-system", build_loop_mp4, "8"),
+                              ("solar-system", build_intro_mp4, "12"),
+                              ("earth", build_loop_mp4, "12")):
+        with self.subTest(slug=slug, mode=build.__name__):
+          build(get_wallpaper(slug), palette, Path(tmp) / "test.mp4", encoder="vaapi")
+          cmd = stream.call_args.kwargs["cmd"]
+          self.assertEqual(cmd[cmd.index("-qp") + 1], qp)
 
   def test_vaapi_smoke_encode_when_available(self) -> None:
     dev = detect_vaapi_device()
@@ -125,18 +142,22 @@ class EncodeTests(unittest.TestCase):
     mean_diff = total / count
     self.assertLess(mean_diff, 1.5, f"Mean RGB diff vs rsvg-convert too high: {mean_diff:.3f}")
 
-  def test_dual_output_crop_pad_zero_seam(self) -> None:
+  def test_dual_output_animated_sky_and_live_layers(self) -> None:
     wp = get_wallpaper("1-mercury")
     pal = load_theme("catppuccin")
     encoder, dev = resolve_encoder("auto")
     with tempfile.TemporaryDirectory() as tmp:
       out_mp4 = Path(tmp) / "1-mercury.mp4"
       portrait_mp4 = Path(tmp) / ".solar-portraits" / "1-mercury.mp4"
-      build_loop_mp4(
-          wp, pal, out_mp4,
-          workers=1, frames=2, encoder=encoder, vaapi_device=dev,
-          portrait_out=portrait_mp4, gop=24,
-      )
+      # Sample opposite phases in two frames. A loop assembled from a
+      # moving crop on a frozen backdrop would pass a centre-only check.
+      scene = wp.scene
+      with mock.patch.object(wp, "scene", side_effect=lambda f, p: scene(f * FLOW_FRAMES / 2, p)):
+        build_loop_mp4(
+            wp, pal, out_mp4,
+            workers=1, frames=2, encoder=encoder, vaapi_device=dev,
+            portrait_out=portrait_mp4, gop=24,
+        )
       for path_p, exp_w, exp_h in ((out_mp4, 3840, 2160), (portrait_mp4, 1600, 1600)):
         self.assertTrue(path_p.is_file())
         raw = sp.check_output(
@@ -167,7 +188,16 @@ class EncodeTests(unittest.TestCase):
       )["streams"][0]
       self.assertEqual((bg_info["width"], bg_info["height"]), (3840, 2160))
 
-      # Check void pixel match across the x=1120 overlay seam at y=1080.
+      # The gas fills the left panel. The fixed stars and guide lines need
+      # a transparent right panel so the shader can composite them over it.
+      atlas = portrait_mp4.with_name("1-mercury-flow.png")
+      info = sp.check_output([
+          "ffprobe", "-v", "error", "-show_entries", "stream=width,height,pix_fmt",
+          "-of", "csv=p=0", str(atlas),
+      ], text=True)
+      self.assertEqual(info.strip(), "7680,2160,rgba")
+
+      # Check the clear band shared by the crop and the full sky.
       row = sp.check_output(
           [
               "ffmpeg", "-v", "error", "-i", str(out_mp4),
@@ -180,17 +210,26 @@ class EncodeTests(unittest.TestCase):
       diff = max(abs(a - b) for a, b in zip(outer, inner))
       self.assertLessEqual(diff, 1, f"Visible seam at x=1120 overlay edge: outer={tuple(outer)} inner={tuple(inner)}")
 
-      # Verify top-left paper-cut wave region differs from flat palette.void.
-      corner = sp.check_output(
+      # The upper left is open sky. Check a patch of the lower-left dust arm
+      # in the encoded output so a single star cannot stand in for the plate.
+      arm = sp.check_output(
           [
               "ffmpeg", "-v", "error", "-i", str(out_mp4),
-              "-frames:v", "1", "-vf", "crop=4:4:80:40",
+              "-frames:v", "2", "-vf", "crop=480:360:528:1220,scale=120:90",
               "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
           ]
       )
       from solar.theme import hex_to_rgb
       void_rgb = hex_to_rgb(pal.void)
-      self.assertGreater(max(abs(a - b) for a, b in zip(corner[:3], void_rgb)), 4)
+      size = 120 * 90 * 3
+      self.assertEqual(len(arm), 2 * size)
+      delta = sum(abs(a-b) for a, b in zip(arm[:size], arm[size:])) / size
+      self.assertGreater(delta, .8)
+      painted = sum(
+          max(abs(a - b) for a, b in zip(arm[i:i+3], void_rgb)) > 12
+          for i in range(0, len(arm), 3)
+      )
+      self.assertGreater(painted, .24 * len(arm) / 3)
 
   def test_install_copies_portrait_when_present(self) -> None:
     pal = load_theme("catppuccin")
@@ -203,10 +242,12 @@ class EncodeTests(unittest.TestCase):
       (src / "loops" / "1-mercury.mp4").write_bytes(b"loopdata")
       (src / "loops" / ".solar-portraits" / "1-mercury.mp4").write_bytes(b"portraitdata")
       (src / "loops" / ".solar-portraits" / "1-mercury-bg.png").write_bytes(b"bgpngdata")
+      (src / "loops" / ".solar-portraits" / "1-mercury-flow.png").write_bytes(b"layers")
       with mock.patch("solar.install.shutil.which", return_value=None):
         install_wallpapers([wp], pal, src, dest_root=dst, write_hash=False, refresh_cache=False)
       self.assertEqual((dst / "loops" / ".solar-portraits" / "1-mercury.mp4").read_bytes(), b"portraitdata")
       self.assertEqual((dst / "loops" / ".solar-portraits" / "1-mercury-bg.png").read_bytes(), b"bgpngdata")
+      self.assertEqual((dst / "loops" / ".solar-portraits" / "1-mercury-flow.png").read_bytes(), b"layers")
 
   def test_iframe_baseline_offset_calibration(self) -> None:
     from solar.verify import iframe_baseline_offset

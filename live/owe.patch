@@ -39,7 +39,7 @@ index 1f5829d..ad7e00a 100644
              }
              send_ok(c, NULL);
 diff --git i/src/daemon/main.c w/src/daemon/main.c
-index 3630b19..fa13f75 100644
+index 3630b19..deff111 100644
 --- i/src/daemon/main.c
 +++ w/src/daemon/main.c
 @@ -31,6 +31,7 @@
@@ -63,7 +63,31 @@ index 3630b19..fa13f75 100644
      owed_app_refresh_monitors_if_idle();
      /* A waiting login intro is answered once, played or not. */
      login = login_intro_waiting();
-@@ -1516,6 +1523,15 @@ void owed_app_on_background_changed(const char *resolved_path) {
+@@ -1057,6 +1064,23 @@ void owed_app_poll_intro(void) {
+     }
+     check_intro_shown(reply);
+     if (app->intro_phase == OWE_INTRO_PLAYING && eof) {
++        /* The last solar frame is the loop's first. Leave it on the renderer
++         * while the loop opens, without a round trip through the shell still. */
++        char from_dir[PATH_MAX], to_dir[PATH_MAX];
++        int view = solar_view(app->intro_path, "/intros", from_dir);
++        if (view && view == solar_view(app->loop_path, "/loops", to_dir) &&
++            !strcmp(from_dir, to_dir) && app->engine == OWE_ENGINE_RENDERER &&
++            owed_app_intro_still_is(app->source_path) &&
++            !(app->hypr && owed_hypr_animations_off(app->hypr)) &&
++            !owed_power_on_battery(app->power) && strcmp(app->loop_failed, app->loop_path)) {
++            copy_path(app->loop_still, sizeof app->loop_still, app->source_path);
++            app->loaded_path[0] = '\0';
++            set_source(app->loop_path, OWE_KIND_VIDEO);
++            app->transition_from[0] = '\0';
++            OWE_INFO("Solar intro continues into %s", app->loop_path);
++            intro_finish(NULL);
++            return;
++        }
+         if (intro_begin_finish() != 0) {
+             intro_finish("intro finish transition failed");
+         }
+@@ -1516,6 +1540,15 @@ void owed_app_on_background_changed(const char *resolved_path) {
      if (kind != OWE_KIND_STILL || owe_theme_loop_for(resolved_path, app->loop_path, sizeof(app->loop_path)) != 0) {
          app->loop_path[0] = '\0';
      }
@@ -113,7 +137,7 @@ index 162f3ed..cba2a02 100644
  int owed_shell_plugin_set(bool enabled);
 +void owed_shell_solar_reveal(void);
 diff --git i/src/render/mpv.c w/src/render/mpv.c
-index e4743d2..660efb1 100644
+index e4743d2..e9fdf95 100644
 --- i/src/render/mpv.c
 +++ w/src/render/mpv.c
 @@ -347,16 +347,19 @@ struct owe_mpv *owe_mpv_new(struct owe_wayland *wl) {
@@ -145,7 +169,7 @@ index e4743d2..660efb1 100644
  int owe_mpv_load(struct owe_mpv *m, const char *path, bool loop) {
      char *edl = NULL;
      int copies = 1;
-@@ -489,6 +494,33 @@ int owe_mpv_load(struct owe_mpv *m, const char *path, bool loop) {
+@@ -489,6 +494,41 @@ int owe_mpv_load(struct owe_mpv *m, const char *path, bool loop) {
      if (!m || !path || !*path) {
          return -1;
      }
@@ -157,6 +181,12 @@ index e4743d2..660efb1 100644
 +        return 0;
 +    }
 +    owe_egl_make_current(owe_app_get()->egl);
++    if (view && camera_take_intro_loop(m, view, loops_dir)) {
++        snprintf(m->path, sizeof(m->path), "%s", path);
++        return 0;
++    }
++    if (camera.primary_speed && camera.primary_speed != 1.0)
++        mpv_set_property_string(m->handle, "speed", "1");
 +    camera_free();
 +    const char *logical = path;
 +    char stream_path[PATH_MAX];
@@ -166,12 +196,14 @@ index e4743d2..660efb1 100644
 +        camera.current = camera.target = view;
 +        camera.primary_view = view;
 +        camera.primary_crop = is_crop;
++        camera.primary_speed = 1.0;
 +        camera.primary_dirty = true;
 +        camera.primary_rendered = false;
 +        camera.position = (view == 9) ? 0.0 : 1.0;
 +        camera.last_tick = camera_now();
 +        camera_anchor_clock(0.0);
 +        snprintf(camera.loops_dir, sizeof camera.loops_dir, "%s", loops_dir);
++        if (is_crop) camera_backdrop_request(view);
 +        path = stream_path;
 +        cmd[1] = path;
 +        OWE_INFO("Solar steady view=%d crop=%d stream=%s", view, is_crop, path);
@@ -179,7 +211,7 @@ index e4743d2..660efb1 100644
      if (loop && (length = loop_copy_length(path)) > 0 && (edl = loop_edl(path, &copies))) {
          cmd[1] = edl;
      }
-@@ -496,10 +528,11 @@ int owe_mpv_load(struct owe_mpv *m, const char *path, bool loop) {
+@@ -496,10 +536,11 @@ int owe_mpv_load(struct owe_mpv *m, const char *path, bool loop) {
      rc = mpv_command(m->handle, cmd);
      free(edl);
      if (rc < 0) {
@@ -192,16 +224,37 @@ index e4743d2..660efb1 100644
      if (copies > 1) OWE_INFO("Loop plays as %d copies of %.3f s", copies, length);
      m->repeats = copies;
      m->copy_length = copies > 1 ? length : 0.0;
-@@ -519,6 +552,8 @@ void owe_mpv_stop(struct owe_mpv *m) {
+@@ -511,6 +552,18 @@ int owe_mpv_load(struct owe_mpv *m, const char *path, bool loop) {
+     m->file_loaded = false;
+     m->has_frame = false;
+     m->eof = false;
++    // A matching solar intro leaves the spare decoder free. Prepare the
++    // loop here so the desktop can move on without another load at EOF.
++    // OWE pins the login intro by descriptor. Resolve it only for looking
++    // up the sibling loop and continue to play the original descriptor.
++    char pinned[PATH_MAX];
++    int intro = loop ? 0 : solar_view(path, "/intros", loops_dir);
++    if (!intro && !loop && !strncmp(path, "/proc/", 6) && realpath(path, pinned))
++        intro = solar_view(pinned, "/intros", loops_dir);
++    if (intro) {
++        snprintf(camera.loops_dir, sizeof camera.loops_dir, "%s", loops_dir);
++        camera_aux_open(m, intro);
++    }
+     return 0;
+ }
+
+@@ -519,6 +572,10 @@ void owe_mpv_stop(struct owe_mpv *m) {
      if (!m) {
          return;
      }
 +    owe_egl_make_current(owe_app_get()->egl);
++    if (camera.primary_speed && camera.primary_speed != 1.0)
++        mpv_set_property_string(m->handle, "speed", "1");
 +    camera_free();
      mpv_command(m->handle, cmd);
      m->has_video = false;
      m->path[0] = '\0';
-@@ -543,6 +578,15 @@ void owe_mpv_set_paused(struct owe_mpv *m, bool paused) {
+@@ -543,6 +600,15 @@ void owe_mpv_set_paused(struct owe_mpv *m, bool paused) {
      }
      m->paused = paused;
      m->pause_known = true;
@@ -217,7 +270,7 @@ index e4743d2..660efb1 100644
      OWE_INFO("mpv %s", paused ? "paused" : "resumed");
  }
  
-@@ -622,7 +666,18 @@ bool owe_mpv_process_updates(struct owe_mpv *m) {
+@@ -622,7 +688,19 @@ bool owe_mpv_process_updates(struct owe_mpv *m) {
              m->file_loaded = true;
          } else if (event->event_id == MPV_EVENT_PROPERTY_CHANGE) {
              mpv_event_property *property = event->data;
@@ -231,22 +284,27 @@ index e4743d2..660efb1 100644
 +                }
 +                if (camera.state != CAM_OFF) {
 +                    camera.primary_pts = camera_wrap(raw);
-+                    camera_anchor_clock(camera.primary_pts);
++                    if (!m->ready) camera_anchor_clock(camera.primary_pts);
++                    else camera_sync(m->handle, camera.primary_pts, &camera.primary_speed);
 +                }
 +            } else if (property && property->format == MPV_FORMAT_FLAG && property->data &&
                  strcmp(property->name, "eof-reached") == 0) {
                  m->eof = *(int *)property->data != 0;
              } else if (property && strcmp(property->name, "dwidth") == 0) {
-@@ -652,11 +707,16 @@ bool owe_mpv_process_updates(struct owe_mpv *m) {
+@@ -652,15 +730,28 @@ bool owe_mpv_process_updates(struct owe_mpv *m) {
      }
      owe_egl_make_current(owe_app_get()->egl);
      flags = mpv_render_context_update(m->ctx);
 -    if ((flags & MPV_RENDER_UPDATE_FRAME) && m->file_loaded) m->has_frame = true;
++    if (camera.state == CAM_STEADY && camera.primary_crop && !camera.backdrop_tex)
++        camera_backdrop_poll(camera.primary_view);
++    if (camera.state == CAM_OFF && camera.aux.is_crop && !camera.backdrop_tex)
++        camera_backdrop_poll(camera.aux.view);
 +    if ((flags & MPV_RENDER_UPDATE_FRAME) && m->file_loaded) {
 +        m->has_frame = true;
 +        camera.primary_dirty = true;
 +    }
-+    bool aux_draw = (camera.state != CAM_OFF) && camera_process_aux(m);
++    bool aux_draw = camera_process_aux(m);
 +    bool animating = (camera.state != CAM_OFF && camera.state != CAM_STEADY);
      /* A frame drawn before mpv reported the video's size does not count as
       * ready. A paused video sends no further frame, so its size arriving
@@ -256,7 +314,15 @@ index e4743d2..660efb1 100644
             (resized && m->has_frame && !m->ready && owe_mpv_video_size(m, NULL, NULL) == 0);
  }
  
-@@ -671,7 +731,9 @@ const char *owe_mpv_hwdec(struct owe_mpv *m) {
+ bool owe_mpv_has_frame(struct owe_mpv *m) {
++    // Keep the intro's last frame while the first portrait's PNG catches up.
++    // Paused streams may receive no further updates. Never wait indefinitely.
++    if (camera.state == CAM_STEADY && camera.primary_crop && !camera.backdrop_tex &&
++        !camera.paused && camera_now() - camera.last_tick < 0.5) return false;
+     return m && m->has_frame;
+ }
+
+@@ -671,7 +762,9 @@ const char *owe_mpv_hwdec(struct owe_mpv *m) {
  }
  
  static int render_target(struct owe_mpv *m, mpv_render_param *params) {
@@ -267,7 +333,7 @@ index e4743d2..660efb1 100644
      if (rc < 0) {
          if (!*m->error) OWE_ERROR("mpv OpenGL render failed: %s", mpv_error_string(rc));
          snprintf(m->error, sizeof(m->error), "OpenGL render failed: %s", mpv_error_string(rc));
-@@ -761,6 +823,9 @@ void owe_mpv_report_swap(struct owe_mpv *m) {
+@@ -761,6 +854,9 @@ void owe_mpv_report_swap(struct owe_mpv *m) {
      if (m && m->ctx) {
          mpv_render_context_report_swap(m->ctx);
      }
@@ -277,12 +343,12 @@ index e4743d2..660efb1 100644
  }
  
  /* Render offscreen for preparation or an outgoing video snapshot. */
-@@ -824,6 +889,9 @@ int owe_mpv_snapshot(struct owe_mpv *m, const char *path, int w, int h) {
+@@ -824,6 +920,9 @@ int owe_mpv_snapshot(struct owe_mpv *m, const char *path, int w, int h) {
   * 200 ms. No position exists before that frame. */
  double owe_mpv_time_pos(struct owe_mpv *m) {
      double pos = -1.0;
 +    if (m && camera.state != CAM_OFF && m->ready) {
-+        return camera_clock();
++        return camera.primary_pts;
 +    }
      if (m && m->handle && m->ready) {
          mpv_get_property(m->handle, "time-pos", MPV_FORMAT_DOUBLE, &pos);

@@ -5,6 +5,7 @@ import shutil
 import subprocess as sp
 import tempfile
 import time
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -35,6 +36,17 @@ class HookAndCliTests(unittest.TestCase):
     for action in ("install", "wallpapers", "build", "disable"):
       self.assertIn(action, usage)
 
+  def test_release_version_and_media(self) -> None:
+    from solar import __version__
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())["project"]
+    self.assertEqual(project["version"], __version__)
+    self.assertIn(f"pkgver={__version__}", (REPO_ROOT / "PKGBUILD").read_text().splitlines())
+    manifest = (REPO_ROOT / "live/media.sha256").read_text().splitlines()
+    parts = ("inner", "outer", "overview", "live")
+    self.assertCountEqual([row[66:] for row in manifest], [f"catppuccin-{p}.tar" for p in parts])
+    for row in manifest:
+      self.assertRegex(row, r"^[0-9a-f]{64}  catppuccin-")
+
   def test_live_setup_rejects_bad_cached_media(self) -> None:
     from solar import __version__
     if os.geteuid() == 0:
@@ -42,9 +54,14 @@ class HookAndCliTests(unittest.TestCase):
     with tempfile.TemporaryDirectory() as tmp:
       cache = Path(tmp) / "omarchy/solar-release" / f"v{__version__}"
       cache.mkdir(parents=True)
-      (cache / "catppuccin-4k.tar").write_bytes(b"corrupt")
+      (cache / "catppuccin-inner.tar").write_bytes(b"corrupt")
+      # Never fall through to a real download if the release layout changes.
+      curl = Path(tmp) / "curl"
+      curl.write_text("#!/bin/sh\nexit 1\n")
+      curl.chmod(0o755)
       result = sp.run([REPO_ROOT / "live/setup", "wallpapers"], cwd=tmp,
-                      env={**os.environ, "XDG_CACHE_HOME": tmp, "XDG_CONFIG_HOME": tmp},
+                      env={**os.environ, "XDG_CACHE_HOME": tmp, "XDG_CONFIG_HOME": tmp,
+                           "PATH": f"{tmp}:{os.environ['PATH']}"},
                       capture_output=True, text=True)
       self.assertNotEqual(result.returncode, 0)
       self.assertIn("Checksum mismatch", result.stderr)

@@ -74,8 +74,9 @@ def install_wallpapers(
 
     _copy(src_dir / "loops" / f"{wp.stem}.mp4", loops_dir / f"{wp.stem}.mp4")
     _copy(src_dir / f"{wp.stem}.mp4", loops_dir / f"{wp.stem}.mp4")
-    _copy(src_dir / "loops" / ".solar-portraits" / f"{wp.stem}.mp4", loops_dir / ".solar-portraits" / f"{wp.stem}.mp4")
-    _copy(src_dir / "loops" / ".solar-portraits" / f"{wp.stem}-bg.png", loops_dir / ".solar-portraits" / f"{wp.stem}-bg.png")
+    for suffix in (".mp4", "-bg.png", "-flow.png"):
+      name = f"{wp.stem}{suffix}"
+      _copy(src_dir / "loops" / ".solar-portraits" / name, loops_dir / ".solar-portraits" / name)
     _copy(src_dir / "intros" / f"{wp.stem}.mp4", intros_dir / f"{wp.stem}.mp4")
     _copy(src_dir / f"{wp.stem}-intro.mp4", intros_dir / f"{wp.stem}.mp4")
 

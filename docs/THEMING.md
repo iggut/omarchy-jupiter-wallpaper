@@ -31,7 +31,7 @@ By default, builds and previews are stored outside the repo / `/usr`:
 - Hook log: `${XDG_STATE_HOME:-~/.local/state}/omarchy/solar-wallpapers/build.log`
 
 ### Encoder Backends (`--encoder x264|vaapi|auto`)
-- `x264` (CLI default): archival `libx264` (`-qp 5`, `-level:v 6.0`, `smpte170m`, TV range, `+faststart+write_colr`).
+- `x264` (CLI default): archival `libx264` (`-preset fast -crf 12`, `-level:v 6.0`, `smpte170m`, TV range, `+faststart+write_colr`).
 - `vaapi`: hardware `h264_vaapi` (`-qp 12`, probes `/dev/dri/renderD*` with a 1-frame 4K `setparams`+`hwupload` test, preserves `smpte170m` + TV range + `+faststart+write_colr`).
 - `auto` (hook default): picks `vaapi` when a working H.264 VA-API render node is detected, otherwise falls back cleanly to `x264`.
 

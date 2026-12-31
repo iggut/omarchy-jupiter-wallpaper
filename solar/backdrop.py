@@ -1,37 +1,37 @@
-"""Concept B widescreen backdrops: paper-cut nebula curtains, astrolabe & live solar compass.
+"""Sweeping stardust, astrolabe and live solar compass for the eight planet portraits.
 
 Geometric invariant: around the medallion center ``(960, 540)``, a strict
 ``palette.void`` moat separates the inner animated zone (``r <= 396`` SVG units)
-from the static outer backdrop (``r >= 404`` SVG units). That lets solo loops
-encode only the ``800x800`` SVG center (``1600x1600`` at 4K) and composite it
-losslessly over a cached 4K outer backdrop plate in both FFmpeg and the live
-camera shader.
+from the moving outer backdrop (``r >= 404`` SVG units). The live camera
+can composite the compact portrait over the flowing gas at any loop phase.
 """
 
 from __future__ import annotations
 
-from math import cos, hypot, pi, radians, sin, tau
+from functools import lru_cache
+from math import cos, degrees, hypot, pi, radians, sin, tau
 from random import Random
 from typing import TYPE_CHECKING
 
 from .base import FAST_FRAMES
 from .geometry import ROLL_DEG
-from .intro import clamp
+from .intro import clamp, ease
+from .nebula import FLOW_FRAMES, current, gas_bank, ink_flecks
+from .sky import dust_screen, orbit_screen, orbit_stroke, pinprick, star_field
 from .svg import (
     CANVAS_H,
     CANVAS_W,
     MEDALLION_CX,
     MEDALLION_CY,
+    MEDALLION_R,
     OUT_H,
     OUT_W,
     SvgIds,
-    contour,
+    grad,
     group,
     oval,
     path,
-    pts_d,
-    render_star,
-    strokes,
+    wind,
 )
 from .theme import mix
 
@@ -41,6 +41,7 @@ if TYPE_CHECKING:
 
 INNER_ASTRO_MAX_R = 396.0
 OUTER_ASTRO_MIN_R = 404.0
+DIAL_R = 356
 
 
 def _planet_tints(slug: str, p: ThemePalette) -> tuple[str, str, str]:
@@ -64,47 +65,163 @@ def _planet_tints(slug: str, p: ThemePalette) -> tuple[str, str, str]:
   return p.sky_start, p.sky_end, p.rim_light
 
 
-def _ellipse_arc_d(rx: float, ry: float, start_deg: float, end_deg: float, steps: int = 44) -> str:
-  """Return an open SVG polyline path along an ellipse centered at (0, 0)."""
-  pts = []
-  for j in range(steps + 1):
-    a = radians(start_deg + (end_deg - start_deg) * (j / steps))
-    pts.append(f"{rx * cos(a):.2f},{ry * sin(a):.2f}")
-  return "M" + " ".join(pts)
+def _luminance(hex_col: str) -> float:
+  h = hex_col.lstrip("#")
+  r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
 
 
-def _paper_wave_svg(
-    knots: list[tuple[float, float]],
-    fill: str,
-    edge_hi: str,
-    edge_hi_op: float,
-    edge_sh: str,
-    edge_sh_op: float,
-    *,
-    bottom: bool,
-) -> str:
-  """Render one smooth layered paper-cut nebula curtain across the 16:9 canvas."""
-  curve = contour(knots, closed=False, steps=16)
-  edge_d = "M" + " ".join(f"{x:.1f},{y:.1f}" for x, y in curve)
-  if bottom:
-    poly = curve + [(CANVAS_W + 40, CANVAS_H + 40), (-40, CANVAS_H + 40)]
-    shadow_passes = (
-        (-7.0, 20.0, edge_sh_op * 0.24),
-        (-4.5, 11.0, edge_sh_op * 0.44),
-        (-2.0, 4.5, edge_sh_op * 0.70),
+def _dust_arms(planet: PlanetWallpaper, p: ThemePalette, ids: SvgIds, reveal: float,
+               frame: float = 0, *, atlas: bool = False) -> str:
+  """Wrap the overview’s gas clouds around the two flanks of the compass."""
+  if reveal <= 0:
+    return ""
+  a, b, accent = _planet_tints(planet.slug, p)
+  dark = p.mode == "dark"
+  paper = p.cut_highlight if dark else p.cut_shadow
+  # Full ink makes the translucent folds too heavy on light skies.
+  shadow = p.ink if dark else mix(p.ink, p.void, .62)
+  sky_a, sky_b = mix(p.sky_start, a, .28), mix(p.sky_end, b, .30)
+  if not dark:
+    sky_a, sky_b = mix(sky_a, p.ink, .13), mix(sky_b, p.ink, .11)
+  defs = dust_screen(p, ids) + orbit_screen(p, ids)
+
+  def wake(rx, ry, start, span, width, color, strength):
+    def ellipse(angle, offset):
+      return (rx + offset) * cos(angle), (ry + offset) * sin(angle)
+
+    return orbit_stroke(ellipse, radians(start), radians(span), width, color, strength, ids.url("orbit_screen"))
+
+  out, tracks = [], []
+  for side in (-1, 1):
+    name = "wind_l" if side < 0 else "wind_r"
+    wash = ids.url(name)
+    accent_id = f"acc_{'l' if side < 0 else 'r'}"
+    accent_url = ids.url(accent_id)
+    defs += grad(
+        ids.i(name), sky_a, sky_b,
+        f'gradientUnits="userSpaceOnUse" x1="{-650*side}" y1="{150*side}" '
+        f'x2="{650*side}" y2="{-180*side}"',
     )
-  else:
-    poly = [(-40, -40), (CANVAS_W + 40, -40)] + list(reversed(curve))
-    shadow_passes = (
-        (8.0, 20.0, edge_sh_op * 0.24),
-        (5.5, 11.0, edge_sh_op * 0.44),
-        (2.5, 4.5, edge_sh_op * 0.70),
+    defs += grad(
+        ids.i(accent_id), sky_a, accent,
+        f'gradientUnits="userSpaceOnUse" x1="{380*side}" y1="{-220*side}" '
+        f'x2="{820*side}" y2="{180*side}"',
     )
-  sh_svg = "".join(
-      strokes("M" + " ".join(f"{x:.1f},{y + dy:.1f}" for x, y in curve), edge_sh, sw, op)
-      for dy, sw, op in shadow_passes
+    seed = planet.index * 1.17 + side * 0.65
+    lift = 18.0 * sin(seed)
+    reach = 26.0 * cos(seed * 1.3)
+    flare = 10.0 * sin(seed * 1.9 + 0.5)
+    tuck = 12.0 * cos(planet.index * 0.85)
+    angle_var = 4.2 * sin(planet.index * 1.1)
+    tilt = round(angle_var * .65, 2) if abs(angle_var) >= .01 else 0.
+    flow = current(frame, arm_angle=ROLL_DEG + tilt + (180 if side < 0 else 0))
+
+    filament = name + "_filament"
+    halo = name + "_glow"
+    defs += grad(ids.i(filament), mix(a, p.ice, .42), mix(b, p.cut_highlight, .55),
+                 'gradientUnits="userSpaceOnUse" x1="510" y1="-200" x2="730" y2="280"')
+    glow = mix(sky_a if side < 0 else sky_b, accent, .33)
+    defs += (f'<radialGradient id="{ids.i(halo)}"><stop offset="0" stop-color="{glow}"/>'
+             f'<stop offset="1" stop-color="{glow}" stop-opacity="0"/></radialGradient>')
+
+    def brush(knots, opacity, phase, delay=0., color=wash):
+      return wind(knots, color, opacity, seed + phase, reveal=clamp((reveal - delay) / (1 - delay)),
+                  screen=ids.url("dust_screen"), light=p.cut_highlight, fold_shadow=shadow, steps=23, project=flow)
+
+    # Work in distance along the arm and distance across it. Offset the
+    # turbulence per flank so opposing banks have different scallops.
+    offset = 118*sin(seed*1.4)
+
+    def bend(u, v):
+      angle = (u - offset) / 510
+      c = cos(angle)
+      x, y = (660 + .6*reach + v)*c, (424 + .24*v*c + .36*lift)*sin(angle)
+      return flow(x, y) if flow else (x, y)
+
+    def cloud(knots, opacity, phase, delay, color=wash, rim=.18, reverse=False):
+      line = [(u + offset, v, width) for u, v, width in knots]
+      strength = opacity if color == p.void else opacity * (.74 if dark else .81)
+      return gas_bank(line, color, strength, seed + phase, (reveal-delay)/(1-delay),
+                      p.void, ids.url("dust_screen"), ids.url(filament), project=bend, shadow=shadow,
+                      reverse=reverse, shade=.18, rim=.88*rim)
+
+    art = (
+        oval(650, 0, 220, 306, ids.url(halo), .10*ease(reveal/.7))
+        + brush([(18, -452 - tuck*.2, 0), (242, -432, 12), (476, -342 + lift*.5, 22),
+                 (684 + reach*.4, -198 + lift*.6, 28 + flare*.4), (814 + reach*.4, -36, 22),
+                 (832 + reach*.3, 124, 12), (748, 258, 0)], .16, 1.)
+        + brush([(772, -104, 0), (842 + reach*.2, 24, 13), (828, 154, 18), (724, 278, 20),
+                 (532, 378, 14), (290, 434, 7), (36, 458, 0)], .19, 6., .12)
+        # A translucent outer veil and a bright, irregular spine.
+        + cloud([(-678, 62, 0), (-488, 74, 55), (-322, 22, 90), (-167, 44, 101),
+                 (2, 36, 123), (169, 5, 116), (324, 60, 65), (491, 3, 72),
+                 (664, 8, 0)], .26, 1., .02)
+        + cloud([(-551, -58, 0), (-386, -38, 59), (-226, -54, 83), (-50, -32, 96),
+                 (112, -45, 102), (292, 10, 87), (441, -15, 47), (629, -55, 0)],
+                .33, 3., .09, reverse=True)
+        + cloud([(-514, 53, 0), (-336, 18, 45), (-211, -34, 65), (-67, -32, 60),
+                 (54, 9, 48), (210, -23, 61), (390, -48, 26), (532, -120, 0)],
+                .45, 5., .13, rim=.25)
+        + cloud([(-495, 99, 0), (-352, 89, 19), (-240, 45, 31), (-105, 79, 34),
+                 (85, 83, 40), (239, 51, 28), (420, -9, 0)], .34, 4., .10, accent_url)
+        + cloud([(-420, -122, 0), (-257, -118, 22), (-30, -78, 33), (106, -66, 34),
+                 (254, -104, 22), (381, -74, 0)], .30, 7., .17, accent_url, reverse=True)
+        # Ragged dust lanes and sparse ink clusters sit well out from the dial.
+        + cloud([(-488, -10, 0), (-315, 6, 26), (-177, 35, 21), (-22, 44, 28),
+                 (151, 24, 0)], .41, 6., .21, p.void, rim=.28)
+        + cloud([(-72, -144, 0), (60, -91, 27), (158, -73, 21), (313, -45, 32),
+                 (463, 38, 0)], .38, 8., .22, p.void, rim=.29, reverse=True)
+        + ink_flecks(-163 + offset, 33, seed, p.void, .54*ease((reveal-.53)/.4), project=bend)
+        + ink_flecks(234 + offset, -48, seed + 4, p.void, .43*ease((reveal-.61)/.35), project=bend)
+        + brush([(342, -364 + tuck*.25, 0), (538, -276 + lift*.5, 4.5),
+                 (694 + reach*.3, -140 + lift*.45, 7), (772 + reach*.2, 18, 0)],
+                .25, .8 + planet.index*.5, .24, accent)
+        + brush([(705, -64, 0), (682, 145, 5), (563, 288, 7),
+                 (325, 389, 5), (124, 441, 0)], .24 if dark else .16, 1.9, .28, p.cut_highlight)
+    )
+    trails = (
+        wake(876, 405, -96 + angle_var, 164, 1.05, paper, .15)
+        + wake(846, 354, -72 + angle_var * 0.6, 138, 1.2, paper, .21)
+        + wake(764, 308, -68, 132, 1.0, paper, .16)
+        + wake(702, 254, -56, 110, 1.2, p.ink if dark else p.cut_shadow, .23)
+        + wake(846, 354, -36 + angle_var * 0.4, 42, 2.8, paper, .31)
+        + wake(764, 308, 22, 36, 2.0, wash, .33)
+    )
+    transform = f"scale({side})" + (f" rotate({tilt:.2f})" if tilt else "")
+    lines = f'<g opacity="{ease((reveal-.15)/.85):.4f}">{trails}</g>'
+    if atlas:
+      tracks.append(group(transform, lines))
+    out.append(group(transform, art if atlas else art + lines))
+  pose = f"translate({MEDALLION_CX} {MEDALLION_CY}) rotate({ROLL_DEG})"
+  body = defs + group(pose, "".join(out))
+  if atlas:
+    body += group(f"translate({CANVAS_W} 0)", group(pose, "".join(tracks)))
+  return body
+
+
+@lru_cache(maxsize=16)
+def _outer_stars(planet: PlanetWallpaper, p: ThemePalette, prefix: str) -> str:
+  rng = Random(2041 + planet.index * 53)
+  stars = []
+  while len(stars) < 200:
+    x, y = rng.uniform(32, CANVAS_W - 32), rng.uniform(32, CANVAS_H - 32)
+    if hypot(x - MEDALLION_CX, y - MEDALLION_CY) < 418:
+      continue
+    r = rng.uniform(.55, 2.05)
+    stars.append(pinprick(x, y, r, rng.uniform(.35, .89), len(stars), p))
+  anchors = (
+      (134, 433, 11), (172, 401, 4), (298, 271, 6), (411, 177, 9), (455, 209, 4),
+      (612, 107, 5), (87, 886, 5), (263, 936, 11), (306, 905, 4), (423, 732, 6),
+      (1218, 93, 5), (1570, 157, 11), (1618, 177, 5), (1816, 312, 6),
+      (1766, 613, 12), (1727, 646, 4), (1543, 807, 8), (1398, 956, 5), (1843, 925, 6),
   )
-  return sh_svg + path(pts_d(poly), fill) + strokes(edge_d, edge_hi, 1.55, edge_hi_op)
+  return "".join(stars) + star_field(anchors, p, SvgIds(prefix), 0., bright=len(anchors))
+
+
+@lru_cache(maxsize=16)
+def _outer_plate(planet: PlanetWallpaper, p: ThemePalette, prefix: str, frame: float) -> str:
+  return _dust_arms(planet, p, SvgIds(prefix), 1., frame) + _outer_stars(planet, p, prefix)
 
 
 def render_outer_backdrop(
@@ -113,160 +230,54 @@ def render_outer_backdrop(
     *,
     anim: dict | None = None,
     ids: SvgIds | None = None,
+    frame: float = 0,
 ) -> str:
-  """Render all static outer widescreen art strictly outside ``r >= 404`` around (960, 540)."""
-  del ids  # No <defs> needed in the outer backdrop layer.
-  _, _, accent = _planet_tints(planet.slug, p)
-  is_dark = p.mode == "dark"
-  astro = p.sky_start if is_dark else p.ink
-  astro_hi = p.cut_highlight if is_dark else p.cut_shadow
-  paper = astro_hi
-  cx, cy = MEDALLION_CX, MEDALLION_CY
+  """Keep the brushwork outside the live portrait, including the incoming stroke tips."""
+  ids = ids or SvgIds("bg_")
+  if anim is None or anim["dust"] >= 1:
+    return _outer_plate(planet, p, ids.prefix, frame % FLOW_FRAMES)
+  dust = anim["dust"]
+  return (_dust_arms(planet, p, ids, dust, frame)
+          + f'<g opacity="{ease(dust*1.8):.4f}">{_outer_stars(planet, p, ids.prefix)}</g>')
 
-  if is_dark:
-    w_top_far = mix(p.void, p.cut_shadow, 0.25)
-    w_top_near = mix(p.void, p.sky_start, 0.14)
-    w_bot_far = mix(p.void, p.cut_shadow, 0.35)
-    w_bot_near = mix(p.void, mix(p.cut_shadow, accent, 0.24), 0.44)
-    edge_hi = p.sky_end
-    edge_sh = p.ink
-    hi_op = 0.20
-    sh_op = 0.32
+
+def render_outer_backdrop_svg(planet: PlanetWallpaper, p: ThemePalette, frame: float = 0, *, atlas=False) -> bytes:
+  """Draw the outer sky, optionally separating the fixed transparent layer for the live shader."""
+  panels = 2 if atlas else 1
+  if atlas:
+    body = _dust_arms(planet, p, SvgIds("bg_"), 1., atlas=True)
+    body += group(f"translate({CANVAS_W} 0)", _outer_stars(planet, p, "bg_"))
   else:
-    w_top_far = mix(p.void, p.sky_start, 0.11)
-    w_top_near = mix(p.void, p.sky_end, 0.19)
-    w_bot_far = mix(p.void, p.sky_start, 0.17)
-    w_bot_near = mix(p.void, mix(p.sky_start, accent, 0.22), 0.24)
-    edge_hi = p.cut_shadow
-    edge_sh = p.ink
-    hi_op = 0.16
-    sh_op = 0.09
-
-  # Four sculptural S-curving paper-cut curtains bowed cleanly outside r >= 404.
-  top_waves = (
-      _paper_wave_svg(
-          [(-40, 415), (210, 290), (470, 235), (720, 128), (960, 108), (1240, 114), (1560, 56), (1960, 38)],
-          w_top_far, edge_hi, hi_op * 0.85, edge_sh, sh_op * 0.72, bottom=False,
-      )
-      + _paper_wave_svg(
-          [(-40, 225), (240, 132), (560, 134), (910, 48), (1280, 58), (1610, 14), (1960, -18)],
-          w_top_near, edge_hi, hi_op, edge_sh, sh_op * 0.85, bottom=False,
-      )
-  )
-  bot_waves = (
-      _paper_wave_svg(
-          [(-40, 1030), (310, 962), (660, 962), (960, 966), (1280, 932), (1560, 775), (1780, 668), (1960, 615)],
-          w_bot_far, edge_hi, hi_op * 0.85, edge_sh, sh_op * 0.78, bottom=True,
-      )
-      + _paper_wave_svg(
-          [(-40, 1096), (340, 1036), (740, 1038), (1140, 1002), (1510, 922), (1780, 835), (1960, 795)],
-          w_bot_near, edge_hi, hi_op, edge_sh, sh_op * 0.88, bottom=True,
-      )
-  )
-
-  if anim is not None:
-    curtains = float(anim.get("curtains", 1.0))
-    dy_top = -(1.0 - curtains) * 440.0
-    dy_bot = (1.0 - curtains) * 440.0
-    curtain_svg = group(f"translate(0 {dy_top:.2f})", top_waves) + group(f"translate(0 {dy_bot:.2f})", bot_waves)
-  else:
-    curtain_svg = top_waves + bot_waves
-
-  # Wide -16° ecliptic orbital wing arcs (all points strictly r >= 425 > 404).
-  ecliptic_parts = [
-      strokes(_ellipse_arc_d(820, 290, -66, 66), astro, 1.15, 0.23 if is_dark else 0.19),
-      strokes(_ellipse_arc_d(820, 290, 114, 246), astro, 1.15, 0.23 if is_dark else 0.19),
-      strokes(_ellipse_arc_d(860, 315, -68, 68), astro_hi, 0.9, 0.14 if is_dark else 0.12, 'stroke-dasharray="14 22"'),
-      strokes(_ellipse_arc_d(860, 315, 112, 248), astro_hi, 0.9, 0.14 if is_dark else 0.12, 'stroke-dasharray="14 22"'),
-      f'<line x1="-900" y1="0" x2="-412" y2="0" stroke="{astro}" stroke-width="0.85" stroke-opacity="{0.17 if is_dark else 0.14}"/>',
-      f'<line x1="412" y1="0" x2="900" y2="0" stroke="{astro}" stroke-width="0.85" stroke-opacity="{0.17 if is_dark else 0.14}"/>',
-  ]
-  for end_deg in (-66, 66, 114, 246):
-    a = radians(end_deg)
-    ecliptic_parts.append(
-        f'<circle cx="{820 * cos(a):.2f}" cy="{290 * sin(a):.2f}" r="2.0" '
-        f'fill="{astro}" fill-opacity="{0.36 if is_dark else 0.28}"/>'
-    )
-  for ex in (-820, 820):
-    ecliptic_parts.append(render_star(ex, 0, 5.2, 0.0, 0, astro_hi, scale_mult=1.0))
-  for ang_deg in (-38, 142):
-    a = radians(ang_deg)
-    ecliptic_parts.append(
-        f'<circle cx="{820 * cos(a):.1f}" cy="{290 * sin(a):.1f}" r="3.2" '
-        f'fill="{p.void}" stroke="{astro}" stroke-width="1.1" stroke-opacity="0.34"/>'
-    )
-  outer_art = [group(f"translate({cx} {cy}) rotate({ROLL_DEG})", "".join(ecliptic_parts))]
-
-  # Outer broken hairline astrolabe ring (r = 448) with 4 cardinal diamond node anchors.
-  r_outer = 448.0
-  for start_deg, span_deg in ((22, 54), (112, 54), (202, 54), (292, 54)):
-    a1, a2 = radians(start_deg), radians(start_deg + span_deg)
-    x1, y1 = cx + r_outer * cos(a1), cy + r_outer * sin(a1)
-    x2, y2 = cx + r_outer * cos(a2), cy + r_outer * sin(a2)
-    outer_art.append(
-        f'<path d="M{x1:.2f} {y1:.2f} A{r_outer:.0f} {r_outer:.0f} 0 0 1 {x2:.2f} {y2:.2f}" '
-        f'fill="none" stroke="{astro}" stroke-width="0.95" stroke-opacity="{0.22 if is_dark else 0.18}"/>'
-    )
-  for node_deg in (10, 100, 190, 280):
-    a = radians(node_deg)
-    outer_art.append(render_star(cx + r_outer * cos(a), cy + r_outer * sin(a), 4.4, 0.0, 0, astro_hi, scale_mult=1.0))
-
-  # Deterministic outer starfield strictly outside r >= 415.
-  rng = Random(2041 + planet.index * 53)
-  placed = 0
-  while placed < 150:
-    x = rng.uniform(32, CANVAS_W - 32)
-    y = rng.uniform(32, CANVAS_H - 32)
-    if hypot(x - cx, y - cy) < 415.0:
-      continue
-    color = (p.sky_start, paper, p.sky_end, p.ink)[placed % 4]
-    r = rng.uniform(0.65, 1.9)
-    op = rng.uniform(0.28, 0.78) if is_dark else rng.uniform(0.24, 0.56)
-    outer_art.append(oval(f"{x:.1f}", f"{y:.1f}", f"{r:.1f}", f"{r:.1f}", color, op))
-    placed += 1
-
-  # Two balanced constellation hairline threads on the left and right wings.
-  left_const = [(164, 272), (274, 214), (386, 278), (456, 178)]
-  right_const = [(1458, 862), (1560, 774), (1688, 818), (1774, 718)]
-  for pts in (left_const, right_const):
-    d = "M" + " ".join(f"{x},{y}" for x, y in pts)
-    outer_art.append(strokes(d, astro, 0.9, 0.22 if is_dark else 0.18))
-    for i, (x, y) in enumerate(pts):
-      outer_art.append(render_star(x, y, 5.4 if i in (1, 2) else 4.0, 0.0, i, paper, scale_mult=1.0))
-
-  extras = (
-      (124, 786, 7.6), (266, 866, 4.2), (412, 688, 6.2), (1522, 214, 7.8),
-      (1676, 304, 4.8), (1792, 168, 5.4), (166, 514, 5.0), (1754, 498, 5.6),
-  )
-  for i, (x, y, r) in enumerate(extras):
-    col = (p.sky_start, paper, p.sky_end)[i % 3] if is_dark else (p.cut_shadow, p.ink, p.sky_start)[i % 3]
-    outer_art.append(render_star(x, y, r, 0.0, i, col, scale_mult=1.0))
-
-  outer_svg = "".join(outer_art)
-  if anim is not None:
-    astro_t = float(anim.get("astro", 1.0))
-    if astro_t <= 0.0:
-      outer_svg = ""
-    else:
-      sc = 0.94 + 0.06 * astro_t
-      outer_svg = (
-          f'<g opacity="{clamp(astro_t):.4f}" '
-          f'transform="translate({cx} {cy}) scale({sc:.4f}) translate({-cx} {-cy})">'
-          f"{outer_svg}</g>"
-      )
-  return curtain_svg + outer_svg
-
-
-def render_outer_backdrop_svg(planet: PlanetWallpaper, p: ThemePalette) -> bytes:
-  """Return a standalone 4K SVG document containing only ``void`` + outer backdrop."""
-  body = render_outer_backdrop(planet, p)
+    body = render_outer_backdrop(planet, p, frame=frame)
   svg = (
-      f'<svg xmlns="http://www.w3.org/2000/svg" width="{OUT_W}" height="{OUT_H}" '
-      f'viewBox="0 0 {CANVAS_W} {CANVAS_H}">'
+      f'<svg xmlns="http://www.w3.org/2000/svg" width="{OUT_W*panels}" height="{OUT_H}" '
+      f'viewBox="0 0 {CANVAS_W*panels} {CANVAS_H}">'
       f'<rect width="{CANVAS_W}" height="{CANVAS_H}" fill="{p.void}"/>'
       f"{body}</svg>"
   )
   return svg.encode("utf-8")
+
+
+def _dial_point(angle: float, radius: float) -> tuple[float, float]:
+  return MEDALLION_CX + radius * cos(angle), MEDALLION_CY + radius * sin(angle)
+
+
+def _bevel(radius: float, angle: float, width: float, color: str, opacity: float) -> str:
+  """A crescent between a circle and a slightly raised half ellipse.
+
+  Move the edge with the light while leaving the printed dots fixed on the
+  paper. Split each half at its apex to avoid rounding errors on 180° arcs.
+  """
+  def point(a, r):
+    x, y = _dial_point(a, r)
+    return f"{x:.3f} {y:.3f}"
+
+  start = point(angle - pi / 2, radius)
+  end = point(angle + pi / 2, radius)
+  outer = f"A{radius + width} {radius} {degrees(angle):.4f} 0 1 "
+  inner = f"A{radius} {radius} 0 0 0 "
+  return path(f"M{start} {outer}{point(angle, radius + width)} {outer}{end} "
+              f"{inner}{point(angle, radius)} {inner}{start}Z", color, opacity)
 
 
 def render_inner_astrolabe(
@@ -285,11 +296,18 @@ def render_inner_astrolabe(
   astro = p.sky_start if is_dark else p.ink
   astro_hi = p.cut_highlight if is_dark else p.cut_shadow
   cx, cy = MEDALLION_CX, MEDALLION_CY
+  sun_rad = radians(screen_sun_deg)
+  anti_rad = sun_rad + pi
+  screen = ids.url("frame_screen")
 
   # Medallion backlight halo (r = 394 < 396) + soft offset paper-cut drop shadow.
   halo_id = ids.i("med_halo")
   drop_id = ids.i("med_drop")
   defs = (
+      f'<pattern id="{ids.i("frame_screen")}" patternUnits="userSpaceOnUse" '
+      f'width="6" height="6" patternTransform="rotate(12)" fill="{astro}">'
+      '<circle cx="1.5" cy="1.5" r=".86"/><circle cx="4.5" cy="4.5" r=".86"/>'
+      '</pattern>'
       f'<radialGradient id="{halo_id}" gradientUnits="userSpaceOnUse" cx="{cx}" cy="{cy}" r="394">'
       f'<stop offset=".70" stop-color="{mix(p.sky_start, accent, 0.35)}" stop-opacity="{0.27 if is_dark else 0.18}"/>'
       f'<stop offset=".86" stop-color="{mix(p.sky_end, accent, 0.20)}" stop-opacity="{0.11 if is_dark else 0.08}"/>'
@@ -306,106 +324,104 @@ def render_inner_astrolabe(
   disc_backing = (
       oval(cx, cy, 394, 394, f"url(#{halo_id})")
       + oval(cx + 5, cy + 9, 342, 342, f"url(#{drop_id})")
+      + _bevel(MEDALLION_R + 3, anti_rad, 10, p.ink, .24 if is_dark else .07)
+      + _bevel(MEDALLION_R + 4, anti_rad, 10, screen, .16 if is_dark else .12)
+      + _bevel(MEDALLION_R + 3, sun_rad, 4.5, mix(astro_hi, accent, .32), .10)
+      + _bevel(MEDALLION_R + 3, sun_rad, 1.35, p.cut_highlight if is_dark else p.void, .24)
   )
   if anim is not None:
-    disc_s = max(0.0, float(anim.get("disc", 1.0)))
-    if disc_s <= 0.0:
-      disc_backing = ""
-    else:
-      disc_backing = group(f"translate({cx} {cy}) scale({disc_s:.4f}) translate({-cx} {-cy})", disc_backing)
+    disc_backing = f'<g opacity="{anim["sky"]:.5f}">{disc_backing}</g>'
 
   # Inner hairline astrolabe ring (r = 356), fine bevel ring (r = 326), ticks, and axial pins.
-  r_inner = 356.0
   ring_parts = [
-      f'<circle cx="{cx}" cy="{cy}" r="{r_inner:.0f}" fill="none" stroke="{astro}" '
-      f'stroke-width="1.15" stroke-opacity="{0.29 if is_dark else 0.24}"/>',
+      _bevel(DIAL_R, anti_rad, 4.5, screen, .12),
+      _bevel(DIAL_R - 2, sun_rad, 1.3, astro_hi, .09),
+      f'<circle cx="{cx}" cy="{cy}" r="{DIAL_R}" fill="none" stroke="{astro}" '
+      f'stroke-width="1" stroke-opacity="{.21 if is_dark else .16}"/>',
       f'<circle cx="{cx}" cy="{cy}" r="326" fill="none" stroke="{astro_hi}" '
-      f'stroke-width="0.7" stroke-opacity="{0.16 if is_dark else 0.12}" stroke-dasharray="4 10"/>',
+      f'stroke-width="1.35" stroke-opacity=".13" stroke-linecap="round" stroke-dasharray=".1 6.3"/>',
   ]
   for base in (-130, 50):
     for deg in range(base, base + 81, 5):
       rel = deg - base
-      t_len = 13.0 if rel % 40 == 0 else (8.5 if rel % 15 == 0 else 4.5)
-      sw = 1.2 if rel % 40 == 0 else 0.8
-      op = 0.44 if rel % 40 == 0 else (0.30 if rel % 15 == 0 else 0.19)
-      a = radians(deg)
-      x1, y1 = cx + r_inner * cos(a), cy + r_inner * sin(a)
-      x2, y2 = cx + (r_inner + t_len) * cos(a), cy + (r_inner + t_len) * sin(a)
-      ring_parts.append(
-          f'<line x1="{x1:.2f}" y1="{y1:.2f}" x2="{x2:.2f}" y2="{y2:.2f}" '
-          f'stroke="{astro}" stroke-width="{sw}" stroke-opacity="{op}"/>'
-      )
+      major = rel % 40 == 0
+      t_len = 13.0 if major else (8.5 if rel % 15 == 0 else 4.5)
+      half = 1.3 if major else .78
+      tick = path(f"M0 {-half} L{t_len} 0 L0 {half}Z", astro, .32 if major else .21)
+      if major:
+        tick += path(f"M0 0 L{t_len} 0 L0 .95Z", astro_hi, .19)
+      ring_parts.append(group(f"translate({cx} {cy}) rotate({deg}) translate({DIAL_R} 0)", tick))
 
   display_tilt = 82.0 if planet.slug == "uranus" else planet.axial_tilt_deg
   for pole_deg in (display_tilt - 90.0, display_tilt + 90.0):
     a = radians(pole_deg)
-    x1, y1 = cx + 318.0 * cos(a), cy + 318.0 * sin(a)
-    x2, y2 = cx + 378.0 * cos(a), cy + 378.0 * sin(a)
-    tx, ty = cx + 381.0 * cos(a), cy + 381.0 * sin(a)
+    x1, y1 = _dial_point(a, 318)
+    x2, y2 = _dial_point(a, 378)
+    tx, ty = _dial_point(a, 381)
+    hx, hy = tx + .9 * cos(sun_rad), ty + .9 * sin(sun_rad)
     ring_parts.append(
         f'<line x1="{x1:.2f}" y1="{y1:.2f}" x2="{x2:.2f}" y2="{y2:.2f}" '
-        f'stroke="{astro_hi}" stroke-width="1.0" stroke-opacity="{0.42 if is_dark else 0.34}"/>'
-        f'<circle cx="{tx:.2f}" cy="{ty:.2f}" r="3.0" fill="none" '
-        f'stroke="{astro_hi}" stroke-width="1.05" stroke-opacity="{0.52 if is_dark else 0.42}"/>'
+        f'stroke="{astro_hi}" stroke-width="1" stroke-opacity=".26"/>'
+        f'<circle cx="{tx:.2f}" cy="{ty:.2f}" r="3.0" fill="{p.void}" '
+        f'stroke="{astro_hi}" stroke-width="1" stroke-opacity=".34"/>'
+        f'<circle cx="{hx:.2f}" cy="{hy:.2f}" r="1.1" fill="{astro}" fill-opacity=".28"/>'
     )
 
   inner_ring_svg = "".join(ring_parts)
   if anim is not None:
-    astro_t = float(anim.get("astro", 1.0))
-    if astro_t <= 0.0:
-      inner_ring_svg = ""
-    else:
-      sc = 0.88 + 0.12 * astro_t
-      inner_ring_svg = (
-          f'<g opacity="{clamp(astro_t):.4f}" '
-          f'transform="translate({cx} {cy}) scale({sc:.4f}) translate({-cx} {-cy})">'
-          f"{inner_ring_svg}</g>"
-      )
+    inner_ring_svg = f'<g opacity="{anim["astro"]:.5f}">{inner_ring_svg}</g>'
 
-  # Live solar compass synced strictly to screen_sun_deg (r <= 356 + 28 = 384 < 396).
-  sun_rad = radians(screen_sun_deg)
-  s_a1, s_a2 = sun_rad - radians(36.0), sun_rad + radians(36.0)
-  sx1, sy1 = cx + r_inner * cos(s_a1), cy + r_inner * sin(s_a1)
-  sx2, sy2 = cx + r_inner * cos(s_a2), cy + r_inner * sin(s_a2)
-  sun_arc_d = f"M{sx1:.2f} {sy1:.2f} A{r_inner:.0f} {r_inner:.0f} 0 0 1 {sx2:.2f} {sy2:.2f}"
-  sun_col = p.sun_mid if is_dark else p.sun_outer
-  px1, py1 = cx + 320.0 * cos(sun_rad), cy + 320.0 * sin(sun_rad)
-  px2, py2 = cx + 340.0 * cos(sun_rad), cy + 340.0 * sin(sun_rad)
-  bx, by = cx + r_inner * cos(sun_rad), cy + r_inner * sin(sun_rad)
-  badge_halo = ids.i("sun_badge")
-  shimmer = 0.95 + 0.05 * cos(tau * f_fast / FAST_FRAMES)
+  reveal = 1. if anim is None else anim["compass"]
+  return defs + disc_backing + inner_ring_svg + _solar_compass(p, ids, accent, sun_rad, f_fast, reveal)
 
-  defs += (
-      f'<radialGradient id="{badge_halo}" gradientUnits="userSpaceOnUse" cx="{bx:.2f}" cy="{by:.2f}" r="28">'
-      f'<stop offset="0" stop-color="{p.sun_mid}" stop-opacity="{0.54 if is_dark else 0.36}"/>'
-      f'<stop offset=".55" stop-color="{p.sun_outer}" stop-opacity="{0.18 if is_dark else 0.14}"/>'
-      f'<stop offset="1" stop-color="{p.sun_outer}" stop-opacity="0"/>'
-      "</radialGradient>"
+
+def _solar_compass(
+    p: ThemePalette, ids: SvgIds, accent: str, sun_rad: float, f_fast: float, reveal: float,
+) -> str:
+  """Keep the arc centered on the projected Sun through the entire pullback."""
+  if reveal <= 0:
+    return ""
+  is_dark = p.mode == "dark"
+  astro_hi = p.cut_highlight if is_dark else p.cut_shadow
+  half_span = radians(36) * reveal
+  sun_outer_vis = p.sun_outer
+  if not is_dark and abs(_luminance(p.sun_outer) - _luminance(p.void)) < 90.0:
+    sun_outer_vis = mix(p.sun_outer, p.ink, .42)
+  ray = p.sun_mid if is_dark else sun_outer_vis
+  gleam = mix(p.sun_core, ray, .24) if is_dark else mix(ray, p.ink, .26)
+  bx, by = _dial_point(sun_rad, DIAL_R)
+  ux, uy = _dial_point(sun_rad + pi, DIAL_R)
+  shimmer = .95 + .05 * cos(tau * f_fast / FAST_FRAMES)
+  halo = (
+      f'<radialGradient id="{ids.i("sun_badge")}">'
+      f'<stop stop-color="{ray}" stop-opacity=".34"/>'
+      f'<stop offset=".50" stop-color="{sun_outer_vis}" stop-opacity=".10"/>'
+      f'<stop offset="1" stop-color="{sun_outer_vis}" stop-opacity="0"/>'
+      '</radialGradient>'
   )
-  core_stroke = "" if is_dark else f' stroke="{p.ink}" stroke-width="1.2"'
-  anti_rad = sun_rad + pi
-  ux, uy = cx + r_inner * cos(anti_rad), cy + r_inner * sin(anti_rad)
 
+  def dial(angle, offset):
+    return _dial_point(angle, DIAL_R + offset)
+
+  # The same tapered pen as the orbit trails, with a small faceted sun at
+  # its midpoint. Only the rays pulse, keeping the bearing easy to follow.
   compass_svg = (
-      f'<path d="{sun_arc_d}" fill="none" stroke="{sun_col}" stroke-width="7.0" stroke-linecap="round" stroke-opacity="{0.22 if is_dark else 0.24}"/>'
-      f'<path d="{sun_arc_d}" fill="none" stroke="{p.sun_core if is_dark else p.sun_outer}" stroke-width="2.4" stroke-linecap="round" stroke-opacity="0.88"/>'
-      f'<line x1="{px1:.2f}" y1="{py1:.2f}" x2="{px2:.2f}" y2="{py2:.2f}" '
-      f'stroke="{p.sun_core if is_dark else p.ink}" stroke-width="1.35" stroke-opacity="0.72"/>'
-      + oval(f"{bx:.2f}", f"{by:.2f}", 28, 28, f"url(#{badge_halo})")
-      + render_star(bx, by, 10.5 * shimmer, 0.0, 0, p.sun_mid if is_dark else p.sun_outer, 1.0)
-      + group(
-          f"translate({bx:.2f} {by:.2f}) rotate(45) scale({6.4 * shimmer:.4f})",
-          path("M0 -1.25 Q.12 -.12 1 0 Q.12 .12 0 1.25 Q-.12 .12 -1 0 Q-.12 -.12 0 -1.25", p.sun_core if is_dark else p.sun_outer),
-      )
-      + f'<circle cx="{bx:.2f}" cy="{by:.2f}" r="4.8" fill="{p.sun_core}"{core_stroke}/>'
-      + f'<circle cx="{ux:.2f}" cy="{uy:.2f}" r="5.2" fill="{p.void}" stroke="{astro_hi}" stroke-width="1.35" stroke-opacity="{0.65 if is_dark else 0.55}"/>'
-      + f'<circle cx="{ux:.2f}" cy="{uy:.2f}" r="1.8" fill="{accent}" fill-opacity="0.55"/>'
+      orbit_stroke(dial, sun_rad - half_span, 2 * half_span, 1.6, gleam, .40, ids.url("frame_screen"))
+      + group(f"translate({MEDALLION_CX} {MEDALLION_CY}) rotate({degrees(sun_rad):.5f})",
+              path("M320 0 L340 -1.1 L337 0 L340 1.1Z", gleam, .45))
+      + oval(f"{bx:.2f}", f"{by:.2f}", 25, 25, ids.url("sun_badge"))
+      + group(f"translate({bx:.2f} {by:.2f}) scale({shimmer:.4f})",
+              path("M0 -13 Q1 -1 10 0 Q1 1 0 13 Q-1 1 -10 0 Q-1 -1 0 -13Z", gleam, .68)
+              + path("M-5 -5 L0 -2 L5 -5 L2 0 L5 5 L0 2 L-5 5 L-2 0Z", ray, .46))
+      + f'<circle cx="{bx:.2f}" cy="{by:.2f}" r="4.8" fill="{ray}" fill-opacity=".76" '
+        f'stroke="{gleam}" stroke-width=".8" stroke-opacity=".58"/>'
+      + group(f"translate({bx:.2f} {by:.2f})",
+              path("M-4 0 Q-2 -6 3 -2 L0 1 L-3 2Z", p.sun_core, .82)
+              + path("M-3 2 L0 1 L4 0 Q3 5 -3 2Z", sun_outer_vis, .54))
+      + f'<circle cx="{ux:.2f}" cy="{uy:.2f}" r="5.2" fill="{p.void}" '
+        f'stroke="{astro_hi}" stroke-width="1" stroke-opacity=".36"/>'
+      + f'<circle cx="{ux:.2f}" cy="{uy:.2f}" r="1.8" fill="{accent}" fill-opacity=".38"/>'
   )
-  if anim is not None:
-    comp_t = float(anim.get("compass", 1.0))
-    if comp_t <= 0.0:
-      compass_svg = ""
-    else:
-      compass_svg = f'<g opacity="{clamp(comp_t):.4f}">{compass_svg}</g>'
-
-  return defs + disc_backing + inner_ring_svg + compass_svg
+  if reveal < .5:
+    compass_svg = f'<g opacity="{ease(2 * reveal):.5f}">{compass_svg}</g>'
+  return halo + compass_svg

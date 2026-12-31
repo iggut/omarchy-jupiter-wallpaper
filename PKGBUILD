@@ -1,6 +1,6 @@
 # Maintainer: iggut <https://github.com/iggut>
 pkgname=omarchy-solar-wallpapers
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
 pkgdesc='Procedural, Omarchy-themable 4K Solar System animated wallpapers, stills, and intros'
 arch=('any')
@@ -19,7 +19,7 @@ optdepends=(
 makedepends=('python-build' 'python-installer' 'python-setuptools' 'python-wheel')
 install=omarchy-solar-wallpapers.install
 source=("$url/releases/download/v$pkgver/$pkgname-$pkgver.tar.gz")
-sha256sums=('e86f431fee8d5a2702dd8315e774a4728457b849ea57a565f5a030d77065e37a')
+sha256sums=('bbd32857f5e715c3d3d8a3fda7b4d6ba0411ee919fe3ced8841fb3789ae29eb0')
 
 # The checksummed release archive excludes the recipe that pins its digest.
 prepare() {
@@ -52,4 +52,5 @@ package() {
   install -Dm644 docs/STYLE_GUIDE.md docs/PLANET_SPECS.md docs/THEMING.md \
     -t "$docdir/docs/"
   install -Dm644 docs/previews/*.png docs/previews/*.webp -t "$docdir/docs/previews/"
+  install -Dm644 docs/previews/guide/*.{png,webp} -t "$docdir/docs/previews/guide/"
 }

@@ -7,7 +7,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .intro import default_intro_params
-from .svg import SvgIds, render_medallion_frame, render_star
+from .sky import star_field
+from .svg import SvgIds, render_medallion_frame
 
 if TYPE_CHECKING:
   from .theme import ThemePalette
@@ -65,6 +66,19 @@ class PlanetWallpaper(ABC):
   ) -> str:
     """Return self-contained SVG markup for the planet centered at (0, 0) with radius RADIUS."""
 
+  def render_emissive(
+      self,
+      f_fast: float,
+      f_slow: float,
+      palette: ThemePalette,
+      *,
+      detail: str = "hero",
+      id_prefix: str = "",
+      sun=None,
+  ) -> str:
+    """Optional post-lighting emissive layer drawn above the terminator and below the limb outline."""
+    return ""
+
   def render_companions(
       self,
       f_fast: float,
@@ -85,12 +99,8 @@ class PlanetWallpaper(ABC):
     from math import tau
 
     w = tau * f_fast / self.fast_frames
-    out = []
-    for i, (x, y, r) in enumerate(self.stars):
-      ss = 1.0 if anim is None else anim["stars"][i]
-      if ss > 0:
-        out.append(render_star(x, y, r, w, i, palette.ink, scale_mult=ss))
-    return "".join(out)
+    return star_field(self.stars, palette, SvgIds("inner_"), w,
+                      None if anim is None else anim["stars"])
 
   def solo_layers(self, fast, slow, palette, anim):
     return (self.render_body(fast, slow, palette, anim=anim),
@@ -133,9 +143,9 @@ class PlanetWallpaper(ABC):
     return default_intro_params(k, self.companion_count, order, n_stars=len(self.stars))
 
   def intro_frame(self, k: int, palette: ThemePalette) -> bytes:
-    if k == INTRO_FRAMES - 1:
-      return self.scene(0, palette)
-    lf = (k - (INTRO_FRAMES - 1)) * 0.8
+    # Run the real simulation through the shot, arriving at frame zero
+    # without a last-frame cut or stretching the 24 fps loop to 30 fps.
+    lf = (k - (INTRO_FRAMES - 1)) * (FPS / INTRO_FPS)
     return self.scene(lf, palette, self.intro_params(k))
 
   def verify_extra(self, video_path: Path) -> None:

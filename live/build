@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 if ! git -C "$src" apply --reverse --check "$PWD/live/owe.patch" 2>/dev/null; then
   git -C "$src" apply "$PWD/live/owe.patch"
 fi
-cp live/camera.h live/solar.h "$src/src/common/"
+cp live/camera.h live/flight.h live/solar.h "$src/src/common/"
 PYTHONPATH=. python live/generate.py >"$src/src/common/layout.h"
 python -c 'import json;print(json.dumps(open("live/camera.glsl").read()))' >"$src/src/common/shader.inc"
 if [[ ! -f "$src/build/build.ninja" ]]; then

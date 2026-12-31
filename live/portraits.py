@@ -7,12 +7,10 @@ import subprocess as sp
 import sys
 from pathlib import Path
 
-from solar.backdrop import render_outer_backdrop_svg
 from solar.base import FPS
 from solar.catalog import list_wallpapers
-from solar.encode import detect_vaapi_hevc_device
+from solar.encode import detect_vaapi_hevc_device, write_backdrops
 from solar.geometry import SYSTEM_FRAMES
-from solar.raster import rasterize_svg_png
 from solar.theme import load_theme
 
 
@@ -72,10 +70,7 @@ def build_portraits(loops_dir: Path, device: str | None = None) -> list[Path]:
       ]
     sp.run(cmd, check=True)
     tmp.replace(dst)
-    bg_dst = out_dir / f"{wp.stem}-bg.png"
-    bg_tmp = bg_dst.with_suffix(".tmp.png")
-    bg_tmp.write_bytes(rasterize_svg_png(render_outer_backdrop_svg(wp, palette), width=3840))
-    bg_tmp.replace(bg_dst)
+    write_backdrops(wp, palette, out_dir)
     built.append(dst)
   return built
 

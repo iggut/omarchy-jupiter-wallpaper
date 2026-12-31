@@ -6,10 +6,16 @@ from typing import NamedTuple
 from .backdrop import render_inner_astrolabe, render_outer_backdrop
 from .base import FAST_FRAMES, RADIUS
 from .lighting import moon_light, render_planet_lighting, shadow_ink
-from .geometry import SYSTEM_FRAMES, View, surface_frame
-from .svg import SvgIds, group, render_medallion_frame
+from .geometry import ROLL_DEG, SYSTEM_FRAMES, View, surface_frame
+from .sky import dust_screen
+from .svg import MEDALLION_CX, MEDALLION_CY, SvgIds, grad, group, render_medallion_frame, wind
 
 SCALES = {"mercury": .78, "venus": .81, "earth": .80, "mars": .81, "jupiter": .70, "saturn": .51, "uranus": .617, "neptune": .73}
+
+# Widths in the final 1920×1080 viewBox. Only silhouettes keep a fixed pen
+# weight. Surface marks and the actual ring bands scale with the planet.
+LIMB_WIDTH = 1.0
+RING_WIDTH = .75
 
 
 class Orbit(NamedTuple):
@@ -179,57 +185,85 @@ def positions(planet, phase):
   return points
 
 
-def render_globe(planet, fast, frame, palette, sun, shadows, *, detail="hero", anim=None, id_prefix=""):
-  """Draw the same local artwork before either composition scales it."""
+def render_globe(planet, fast, frame, palette, sun, shadows, *, screen_scale, detail="hero", anim=None, id_prefix=""):
+  """Draw local art, compensating for placement, perspective and camera zoom."""
   w_fast = tau * (fast % FAST_FRAMES) / FAST_FRAMES
   ry = RADIUS * getattr(planet, "oblate", 1.0)
   lit_ids = SvgIds(f"{id_prefix}lit_")
   options = {"sun": sun}
   if planet.slug == "mercury":
     options["solar_lighting"] = True
-  if planet.slug == "jupiter":
+  if planet.slug in ("jupiter", "neptune"):
     options["orbit_phase"] = tau * (frame % SYSTEM_FRAMES) / SYSTEM_FRAMES
   # Ringed planets place the limb outline between the globe and foreground rings.
+  if planet.slug in ("jupiter", "saturn", "uranus", "neptune"):
+    options["screen_scale"] = screen_scale
   if planet.slug in ("saturn", "uranus"):
     options["moon_shadows"] = shadows
     options["fast_phase"] = w_fast
     light = ""
-  elif planet.slug == "neptune":
+  elif planet.slug in ("jupiter", "neptune"):
     options["illumination"] = render_planet_lighting(
-        sun, palette, lit_ids, slug="neptune", ry=ry, detail=detail,
-        cast_shadows=shadows, fast_phase=w_fast,
+        sun, palette, lit_ids, slug=planet.slug, ry=ry, detail=detail,
+        cast_shadows=shadows, fast_phase=w_fast, screen_scale=screen_scale,
     )
     light = ""
   else:
+    emissive = planet.render_emissive(
+        fast, surface_frame(planet, frame), palette,
+        detail=detail, id_prefix=id_prefix, sun=sun,
+    )
     light = (
         render_planet_lighting(
             sun, palette, lit_ids, slug=planet.slug, ry=ry, detail=detail,
-            cast_shadows=shadows, fast_phase=w_fast,
+            cast_shadows=shadows, fast_phase=w_fast, screen_scale=screen_scale,
         )
-        + limb_outline(palette, ry)
+        + emissive
+        + limb_outline(palette, screen_scale, ry)
     )
   body = planet.render_body(fast, surface_frame(planet, frame), palette,
                             detail=detail, id_prefix=id_prefix, anim=anim, **options)
   return body + light
 
 
-def limb_outline(palette, ry=RADIUS):
+def limb_outline(palette, screen_scale, ry=RADIUS):
   return (f'<ellipse rx="{RADIUS}" ry="{ry}" fill="none" stroke="{palette.ink}" '
-          'stroke-width="4" stroke-opacity=".78"/>')
+          f'stroke-width="{LIMB_WIDTH / screen_scale:.6f}" stroke-opacity=".78"/>')
+
+
+def _intro_dust(anim, palette):
+  """Two bristles catch the light behind the limb and dissolve into the sky."""
+  if anim is None or anim["sky"] >= 1:
+    return ""
+  t = anim["stroke"]
+  wash = grad("intro_wash", palette.sky_start, palette.sky_end,
+              'gradientUnits="userSpaceOnUse" x1="-265" y1="70" x2="265" y2="-70"')
+  ids = SvgIds("intro_")
+  grain = dict(screen=ids.url("dust_screen"), light=palette.cut_highlight)
+  trail = (
+      wind([(-291, 33, 0), (-240, -16, 21), (-115, -51, 47), (57, -40, 64),
+            (206, -79, 29), (276, -61, 0)], "url(#intro_wash)", .85, 2, reveal=t, **grain)
+      + wind([(283, -50, 0), (218, 8, 16), (133, 36, 51), (-35, 61, 68),
+              (-223, 40, 32), (-272, 83, 0)], "url(#intro_wash)", .71, 4, reveal=t, **grain)
+      + wind([(-268, 68, 0), (-209, 97, 6), (-87, 78, 15), (132, 7, 0)],
+             palette.cut_highlight, .64, 5, reveal=t)
+  )
+  return (wash + dust_screen(palette, ids) + f'<g opacity="{1 - anim["sky"]:.5f}" '
+          f'transform="translate({MEDALLION_CX} {MEDALLION_CY}) rotate({ROLL_DEG})">{trail}</g>')
 
 
 def orbit_frame(planet, poses, fast, slow, palette, anim, *, backdrop="", tail=None):
+  # Once the camera is parked, use the native loop drawing path for the
+  # remaining moving frames. There is no final-frame change of filters or clips.
+  if anim is not None and anim["camera"] == 0:
+    anim = None
   view = View.at_frame(planet, slow)
   sun = view.sun()
   screen_sun_deg = sun.angle + planet.axial_tilt_deg
   bg_ids = SvgIds("bg_")
-  outer_bg = render_outer_backdrop(planet, palette, anim=anim, ids=bg_ids)
+  outer_bg = render_outer_backdrop(planet, palette, anim=anim, ids=bg_ids, frame=slow)
   inner_bg = render_inner_astrolabe(planet, palette, screen_sun_deg, fast, anim=anim, ids=bg_ids)
   disc = None if anim is None else anim["disc"]
-  if disc is not None and disc <= 0:
-    return render_medallion_frame(
-        palette, "", "", "", disc_scale=disc, outer_bg_svg=outer_bg, inner_bg_svg=inner_bg,
-    )
   scale = SCALES[planet.slug]
   oblate = getattr(planet, "oblate", 1.0)
   sh_col = shadow_ink(palette)
@@ -238,21 +272,21 @@ def orbit_frame(planet, poses, fast, slow, palette, anim, *, backdrop="", tail=N
   w = tau * fast / FAST_FRAMES
   points = positions(planet, orbital_phase(planet, slow)) if poses else ()
   for i, (pose, (x, y, z)) in enumerate(zip(poses, points, strict=True)):
-    pop = 1 if anim is None else anim["sprites"][i]
-    if pop <= 0:
+    reveal = 1 if anim is None else anim["sprites"][i]
+    if reveal <= 0:
       continue
     px, py, size, _, (u, v, h, j) = pose[:5]
     # Cancel the old portrait's bob so the eclipse and artwork use one centre.
     px += u*(1-cos(w)) + v*sin(w)
     py += h*(1-cos(w)) + j*sin(w)
-    m_r = size * pop / scale
+    m_r = size / scale
     shadow, coverage = sun.eclipse(
         x, y, z, m_r, sh_col, ids=SvgIds(f"msh{i}_"), oblate=oblate, detail="hero",
     )
-    shadows += shadow
+    shadows += shadow if reveal == 1 else f'<g opacity="{reveal:.5f}">{shadow}</g>'
     _, u_m, v_m = sun.moon_eclipse_info(x, y, z, m_r)
     sprites = [0.] * len(poses)
-    sprites[i] = pop
+    sprites[i] = 1.
     face = moon_light(
         view.sun(points[i]),
         coverage,
@@ -260,6 +294,7 @@ def orbit_frame(planet, poses, fast, slow, palette, anim, *, backdrop="", tail=N
         ids=SvgIds(f"ml{i}_"),
         eclipse_info=(u_m, v_m, m_r),
         blood_moon=(planet.slug == "earth"),
+        screen_radius=size * (disc or 1.),
         detail="hero",
     )
     if planet.slug == "earth":
@@ -272,17 +307,19 @@ def orbit_frame(planet, poses, fast, slow, palette, anim, *, backdrop="", tail=N
     else:
       portrait = planet.render_companions(fast, palette, anim={"sprites": sprites}, moon_lights=[face]*len(poses))
     transform = f"translate({x:.4f} {y:.4f}) scale({1/scale:.6f}) translate({-px:.5f} {-py:.5f})"
+    if reveal < 1:
+      portrait = f'<g opacity="{reveal:.5f}">{portrait}</g>'
     layers.append((z, group(transform, portrait)))
 
   if tail is not None:
     # Align the hand-drawn tail's 16-degree slope with the antisolar ray.
     transform = f"rotate({sun.angle-16:.5f}) translate(-167 0) scale(.82) translate(-876 -620)"
     backdrop = group(transform, tail(w, fast, palette, SvgIds()))
-  body = render_globe(planet, fast, slow, palette, sun, shadows, detail="hero", anim=anim)
+  body = render_globe(planet, fast, slow, palette, sun, shadows,
+                      screen_scale=scale * (disc or 1.), detail="hero")
   layers.append((0, backdrop + body))
   content = "".join(node for _, node in sorted(layers, key=lambda layer: layer[0]))
-  dy = 0 if anim is None else anim["dy"]
-  placement = f"translate(960 {540+dy:.3f}) rotate({planet.axial_tilt_deg:g}) scale({scale})"
+  placement = f"translate({MEDALLION_CX} {MEDALLION_CY}) rotate({planet.axial_tilt_deg:g}) scale({scale})"
   stars = planet.render_stars(fast, palette, anim=anim)
   return render_medallion_frame(
       palette,
@@ -290,7 +327,8 @@ def orbit_frame(planet, poses, fast, slow, palette, anim, *, backdrop="", tail=N
       "",
       "",
       disc_scale=disc,
-      medallion_content_svg=stars + group(placement, content),
+      intro=anim,
+      medallion_content_svg=_intro_dust(anim, palette) + stars + group(placement, content),
       outer_bg_svg=outer_bg,
       inner_bg_svg=inner_bg,
   )

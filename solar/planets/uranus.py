@@ -8,7 +8,7 @@ Features (matching Jupiter's flat-cutout + dry-brush standard):
   layered north-polar methane hood, a sculpted Berg methane vortex cloud with
   feathered tail, and a vertical ring shadow cast across the cloud deck.
 - Multi-ring vertical system featuring razor-crisp ringlets (6/5/4, α/β, η/γ/δ),
-  an eccentric variable-width bright Epsilon (ε) ring, outer dusty μ blue veil,
+  an eccentric variable-width bright Epsilon (ε) ring, faint inner Zeta dust,
   curved back-ring planet shadow, and 6 pulsing ice-crystal specular glints.
 - 7 dark-ink grounded moons: Titania (Messina Chasma), Oberon (Hamlet/Othello),
   Ariel (double-beveled Kachina Chasmata), Umbriel (glowing Wunda ring),
@@ -17,23 +17,37 @@ Features (matching Jupiter's flat-cutout + dry-brush standard):
 
 from __future__ import annotations
 
-from math import ceil, copysign, cos, exp, pi, radians, sin, sqrt, tau
+from math import ceil, copysign, cos, exp, pi, sin, sqrt, tau
 from pathlib import Path
 
 from ..geometry import SYSTEM_FRAMES
-from ..lighting import Sun, render_planet_lighting, ring_shadow_filter, shadow_ink, subsolar_focus
+from ..lighting import Sun, render_planet_lighting, ring_edges, shadow_ink, subsolar_focus
 from ..orbits import limb_outline, orbit_frame
+from ..rings import Band, ring_half, section
 from ..base import FAST_FRAMES, RADIUS, PlanetWallpaper
-from ..intro import back_out, default_intro_params
 from ..svg import SvgIds, group, oval, path, pts_d, render_cut_grad, strokes
-from ..surface import SurfaceMap, render_eye_pair, rotating_cloud
+from ..surface import SurfaceMap, jet_stroke, moon_ground, moon_terrain, render_eye_pair, rotating_cloud
 from ..theme import ThemePalette, mix
 
 RING_RY_RATIO = 0.21
-URANUS_RING_BANDS = (
-    (242, 246, .16), (251, 256, .22), (262, 268, .30),
-    (274, 281, .38), (290, 306, .64), (310, 326, .10),
+# Preserve the spacing of the three inner groups while expanding their
+# widths enough to resolve them at wallpaper scale. The diffuse dust is
+# inside ring 6. Distant Nu and Mu lie beyond the illustrated main system.
+# https://pds-rings.seti.org/uranus/uranus_rings_table.html
+_URANUS_BANDS = (
+    Band(229, 235, .05, "ice", .15),              # Zeta
+    Band(239.2, 240.8, .16, "slate_3", .68),      # 6, 5, 4
+    Band(242, 244, .20, "periwinkle", .76),
+    Band(245.1, 246.9, .17, "slate_2", .59),
+    Band(256.2, 259.7, .28, "periwinkle", .78),   # Alpha, Beta
+    Band(261.4, 265, .26, "slate_3", .73),
+    Band(271.2, 272.8, .21, "slate_2", .65),      # Eta, Gamma, Delta
+    Band(274, 276.2, .24, "frost", .84),
+    Band(278.3, 281.4, .34, "ice", .87),
+    Band(284.5, 285.9, .10, "slate_3", .55),      # Lambda
+    Band(290, 304, .46, "slate_2", .82, 6.5),     # Epsilon
 )
+URANUS_RING_BANDS = tuple(b.caster for b in _URANUS_BANDS)
 
 # latitude height, half width, arc travelled per turn, phase, amplitude, wash attr
 URANUS_BELTS = [
@@ -108,121 +122,73 @@ def _vertical_ring(
     detail: str,
     shadow_d: str = "",
     ring_scale: float = 1.0,
+    screen_scale: float = 1.,
 ) -> str:
   if ring_scale <= 0:
     return ""
   hero = detail in ("hero", "full")
   start, end = (0.0, pi) if front else (pi, tau)
-  steps = 88 if hero else 38
-  shimmer = 0.03 * cos(w_slow)
+  epsilon = _URANUS_BANDS[-1]
+  grooves = []
+  for band, color in zip(_URANUS_BANDS[1:-1], (
+      pal.ice, pal.frost, pal.periwinkle, pal.frost, pal.ice,
+      pal.frost, pal.ice, pal.cut_highlight, pal.periwinkle,
+  ), strict=True):
+    grooves.append(path(section(band, RING_RY_RATIO, front, .18, .59), color, .82))
 
-  def band(rx_in: float, rx_out: float, color: str, op: float, ecc_var: float = 0.0) -> str:
-    outer = []
-    inner = []
-    for j in range(steps + 1):
-      t = start + (end - start) * j / steps
-      w_extra = ecc_var * (0.5 - 0.5 * cos(t - pi))
-      ro = rx_out + w_extra
-      ri = rx_in - w_extra * 0.35
-      outer.append((ro * cos(t), ro * RING_RY_RATIO * sin(t)))
-      inner.append((ri * cos(t), ri * RING_RY_RATIO * sin(t)))
-    return path(pts_d(outer + inner[::-1]), color, op)
+  # Epsilon is brightest. Dark rails break up the ice-blue wash, following
+  # the local width, including where the ring passes in front of the globe.
+  for lo, hi, color, opacity in (
+      (.00, .09, pal.ink, .48), (.09, .94, pal.frost, .89),
+      (.12, .25, pal.ice, .93), (.27, .35, pal.slate_3, .69),
+      (.35, .45, pal.catchlight, .93), (.53, .66, pal.periwinkle, .91),
+      (.66, .74, pal.slate_2, .52), (.76, .91, pal.cut_highlight, .95),
+  ):
+    grooves.append(path(section(epsilon, RING_RY_RATIO, front, lo, hi), color, opacity))
 
-  def ring_arc(rx: float, sw: float, color: str, op: float) -> str:
-    pts = [(rx * cos(start + (end - start) * j / steps), rx * RING_RY_RATIO * sin(start + (end - start) * j / steps)) for j in range(steps + 1)]
-    return strokes("M" + " ".join(f"{x:.2f},{y:.2f}" for x, y in pts), color, sw, op)
+  def at(t, f):
+    ri, ro = ring_edges(epsilon.inner, epsilon.outer, t, epsilon.widening)
+    r = ri + f*(ro-ri)
+    return r*cos(t), r*RING_RY_RATIO*sin(t)
 
-  band_specs = (
-      (242, 246, pal.slate_3, 0.28 + shimmer, 0.0),
-      (251, 256, pal.periwinkle, 0.36 + shimmer, 0.0),
-      (262, 268, pal.frost, 0.48 + shimmer, 0.0),
-      (274, 281, pal.ice, 0.58 - shimmer, 0.0),
-      (290, 304, pal.frost, 0.80 + shimmer, 6.5),
-      (310, 326, pal.ice, 0.18 + shimmer * 0.5, 0.0),
+  # Clip at the exact endpoints of each half so a glint can travel
+  # through the tip of the ellipse without jumping across the seam.
+  spec_parts = []
+  span = .68
+  for k in range(-1, 3):
+    az = (k*tau + w_slow) / 3
+    low, high = max(0., (start-az)/span), min(1., (end-az)/span)
+    if low >= high:
+      continue
+    outer, inner = [], []
+    for j in range(21):
+      u = low + (high-low)*j/20
+      t = az + span*u
+      width = .38 * max(0., sin(pi*u))**1.4
+      outer.append(at(t, .49+width))
+      inner.append(at(t, .49-width))
+    spec_parts.append(path(pts_d(outer + inner[::-1]), pal.catchlight, .43))
+
+  if front and hero:
+    for idx, (a, fraction, size) in enumerate((
+        (.08, .39, 2.7), (.56, .79, 2.2), (1.08, .19, 2.5),
+        (1.62, .42, 2.6), (2.14, .78, 2.2), (2.56, .54, 2.1),
+    )):
+      tp = (w_slow / tau + idx / 6.) % 1.
+      gx, gy = at(a + .46*tp, fraction)
+      pulse = _q(sin(pi*tp)**1.2)
+      if pulse > .03:
+        spec_parts.append(group(
+            f"translate({gx:.2f} {gy:.2f}) scale({size*pulse:.3f})",
+            path("M0 -1.3 Q.1 -.1 1 0 Q.1 .1 0 1.3 Q-.1 .1 -1 0 Q-.1 -.1 0 -1.3", pal.catchlight, .92*pulse),
+        ))
+
+  svg = ring_half(
+      _URANUS_BANDS, RING_RY_RATIO, front, pal, ids, shadow_d, screen_scale*ring_scale,
+      bounds=(-370, -110, 740, 220), blur=5.5 if hero else 3.6,
+      grooves="".join(grooves), glints="".join(spec_parts),
   )
-  outer_border = ring_arc(326, 3, pal.ink, .68)
-  base_parts = [band(ri, ro, col, op, ev) for ri, ro, col, op, ev in band_specs]
-  spec_parts: list[str] = []
-  if hero:
-    base_parts.append(ring_arc(265, 0.9, pal.cut_highlight, 0.44))
-    base_parts.append(ring_arc(277.5, 1.0, pal.ice, 0.52))
-    base_parts.append(ring_arc(298, 1.85, pal.cut_highlight, 0.68))
-    base_parts.append(ring_arc(304, 1.0, pal.catchlight, 0.54))
-
-    for k in range(3):
-      az0 = (tau * k / 3.0 + w_slow / 3.0) % tau
-      span = 0.68
-      segs = []
-      for s_idx in range(20):
-        u0, u1 = s_idx / 20.0, (s_idx + 1) / 20.0
-        tm = (az0 + span * (u0 + u1) * 0.5) % tau
-        if (0.0 <= tm < pi) == front:
-          segs.append((u0, u1))
-      if not segs:
-        continue
-      runs: list[list[tuple[float, float]]] = [[segs[0]]]
-      for sg in segs[1:]:
-        if abs(sg[0] - runs[-1][-1][1]) < 1e-6:
-          runs[-1].append(sg)
-        else:
-          runs.append([sg])
-      for run in runs:
-        u_lo, u_hi = run[0][0], run[-1][1]
-        oa, ia = [], []
-        for j in range(16):
-          u = u_lo + (u_hi - u_lo) * (j / 15.0)
-          t = az0 + span * u
-          env = sin(pi * u) ** 1.4
-          w_e = 6.5 * (0.5 - 0.5 * cos(t - pi))
-          r_mid = 297.0 + w_e * 0.35
-          hw = (7.2 + w_e * 0.55) * env
-          oa.append(((r_mid + hw) * cos(t), (r_mid + hw) * RING_RY_RATIO * sin(t)))
-          ia.append(((r_mid - hw) * cos(t), (r_mid - hw) * RING_RY_RATIO * sin(t)))
-        spec_parts.append(path(pts_d(oa + ia[::-1]), pal.catchlight, 0.30))
-
-    if front:
-      glint_tracks = (
-          (0.08, 0.48, 298, 2.7), (0.56, 0.44, 299, 2.2), (1.08, 0.48, 300, 2.5),
-          (1.62, 0.46, 302, 2.6), (2.14, 0.44, 301, 2.2), (2.56, 0.38, 278, 2.1),
-      )
-      for idx, (ang0, sweep, r, gr) in enumerate(glint_tracks):
-        tp = (w_slow / tau + idx / 6.0) % 1.0
-        ang = ang0 + sweep * tp
-        w_e = 6.5 * (0.5 - 0.5 * cos(ang - pi)) * (1.0 if r > 290 else 0.0)
-        rr = r + w_e * 0.35
-        gx, gy = rr * cos(ang), rr * RING_RY_RATIO * sin(ang)
-        pulse = _q(sin(pi * tp) ** 1.2)
-        if pulse > 0.03:
-          spec_parts.append(
-              group(
-                  f"translate({gx:.2f} {gy:.2f}) scale({gr * pulse:.3f})",
-                  f'<path fill="{pal.catchlight}" fill-opacity="{0.92 * pulse:.3f}" '
-                  'd="M0 -1.3 Q.1 -.1 1 0 Q.1 .1 0 1.3 Q-.1 .1 -1 0 Q-.1 -.1 0 -1.3"/>',
-              )
-          )
-
-  base_svg = "".join(base_parts)
-  spec_svg = "".join(spec_parts)
-  if shadow_d:
-    side_prefix = f"{ids.prefix}{'front_ring_' if front else 'back_ring_'}"
-    r_defs, flt_id, lit_mask_id = ring_shadow_filter(
-        shadow_d, pal, SvgIds(side_prefix),
-        bounds=(-370, -110, 740, 220),
-        blur_std=5.5 if hero else 3.6,
-    )
-    svg = (
-        f"<defs>{r_defs}</defs>"
-        + outer_border
-        + f'<g filter="url(#{flt_id})">{base_svg}</g>'
-        + (f'<g mask="url(#{lit_mask_id})">{spec_svg}</g>' if spec_svg else "")
-    )
-  else:
-    svg = outer_border + base_svg + spec_svg
   return group(f"rotate(82) scale({ring_scale:.4f})", svg) if ring_scale != 1.0 else group("rotate(82)", svg)
-
-
-def _berg_x(w_slow: float) -> float:
-  return ((220.0 + 480.0 * (w_slow / tau)) % 480.0) - 240.0
 
 
 def _uranus_current(i: int, w_slow: float, cut_url: str, pal: ThemePalette, detail: str) -> str:
@@ -317,6 +283,19 @@ def _uranus_current(i: int, w_slow: float, cut_url: str, pal: ThemePalette, deta
         outer.append(project(u, v - side * h))
         inner.append(project(u, v + side * h))
       res += path(pts_d(outer + inner[::-1]), hi_col if side < 0 else sh_col, 0.26 + 0.28 * strength)
+      # Long single pulls of the pen preserve the quieter, hazy zonal bands.
+      run = wind * rx
+      v = side * half
+      res += jet_stroke(project, [
+          (u0 - 1.8*run, v, 0), (u0 - .35*run, v, .86),
+          (u0 + .4*run, v, 1.04), (u0 + 2.4*run, v + side, 0),
+      ], pal.frost if side < 0 else pal.ink, .24 + .26*strength, steps=10)
+      if side < 0 and i in (2, 4, 5, 7):
+        wave = 1.8*sin(ph + lon0_co*4 - w_slow)
+        res += jet_stroke(project, [
+            (u0 - 2.8*run, wave, 0), (u0 - run, wave - 2.8, 1.5),
+            (u0 + .2*run, -wave, .82), (u0 + 1.3*run, -wave + 1, 0),
+        ], pal.catchlight, .26 + .18*strength)
   return res
 
 
@@ -344,6 +323,38 @@ def _berg_storm_and_hood(w_slow: float, w_fast: float, pal: ThemePalette, detail
   hood += oval(0, cy, 16.0, 5.4, mix(pal.slate_2, pal.mint, 0.30), 0.44)
 
   if hero:
+    # Webb resolves a dark lane below the bright polar cap. Follow the
+    # outline of the existing hood with tapered arcs and a broken white lip.
+    def polar(t, r):
+      r *= 1 + .03*sin(4*(t + w_slow))
+      return r*cos(t), cy + .348*r*sin(t)
+
+    for start in (0, pi):
+      a = start - w_slow
+      hood += jet_stroke(polar, [
+          (a, 120, 0), (a + .72, 118, 5), (a + 1.7, 122, 7),
+          (a + 2.6, 120, 4), (a + pi, 120, 0),
+      ], mix(pal.slate_2, pal.ink, 0.45), .26, steps=13)
+      hood += jet_stroke(polar, [
+          (a + .4, 112, 0), (a + 1.1, 108, 3.5),
+          (a + 1.9, 110, 4.6), (a + 2.9, 111, 0),
+      ], pal.frost, .52, steps=13)
+      hood += jet_stroke(polar, [
+          (a - .1, 51, 0), (a + .9, 44, 4),
+          (a + 1.6, 38, 5.4), (a + 2.8, 22, 0),
+      ], pal.catchlight, .48, steps=10)
+
+    # A few isolated bright storms straddle the lower edge of the cap.
+    cloud = (
+        path("M-43 4 Q-20 3 -10 -1 Q7 -9 20 0 Q11 6 -9 4Z", pal.slate_2, .64)
+        + path("M-49 1 Q-20 3 -6 -5 C0 -9 11 -7 16 -3 Q8 3 -7 1Z", pal.frost, .94)
+        + path("M-16 -2 Q1 -10 9 -4 Q3 -2 -16 -2Z", pal.catchlight)
+        + path("M-30 -2 Q-18 -5 -13 -4 Q-17 -2 -30 -2Z", pal.catchlight, .8)
+    )
+    for angle, y, scale in ((-.32, -115, .95), (1.37, -129, .64), (3.58, -119, .82)):
+      crest = group(f"translate(0 {y}) scale({scale})", cloud)
+      hood += rotating_cloud(crest, w_slow + angle, 0, y)
+
     for arm, age0, r0, r1, wid, col, op in (
         (0.0, 0.06, 114.0, 30.0, 3.8, pal.frost, 0.48),
         (1.05, 0.22, 102.0, 26.0, 3.2, pal.cut_highlight, 0.42),
@@ -397,26 +408,50 @@ def _uranus_moon_map(name: str, rot: float, pal: ThemePalette) -> str:
     # Dark-ink grounded icy world split by sweeping Messina Chasma canyon
     m.patch([(-22, -12), (-8, -22), (10, -20), (20, -8), (12, -2), (-6, -4), (-20, -4)], pal.periwinkle, 0.46)
     m.patch([(-18, 8), (-4, 5), (10, 9), (19, 14), (4, 21), (-12, 18)], pal.slate_2, 0.54)
-    m.line([(-20, -9), (-7, -3), (6, 3), (19, 9)], 2.8, pal.ink, 0.88)
-    m.line([(-19, -10.5), (-6, -4.5), (7, 1.5), (20, 7.5)], 1.4, pal.frost, 0.92)
+    # Branch around the dark floor at both ends of the chasm.
+    chasm = [(-23, -8), (-16, -10), (-11, -6), (7, 3), (14, 4), (17, 8), (22, 10)]
+    m.line(chasm, 4.2, pal.slate_3, .78)
+    m.line(chasm, 2.3, pal.ink, .93)
+    m.line(chasm, 1.05, pal.frost, .96, -1.5)
+    m.trace([(-21, -4), (-16, -7), (-13, -5), (-9, -2)], 1.35, pal.ice, .85)
+    m.trace([(9, 8), (13, 7), (15, 11), (18, 14)], 1.25, pal.periwinkle)
+    m.line([(-16, 14), (-8, 14), (1, 17), (13, 14)], 1.65, pal.ink, .84)
+    m.line([(-13, 15), (-5, 16), (2, 18), (9, 16)], .94, pal.frost, .82)
     m.pit(-11, 12, 2.8, pal.chalk)
     m.pit(13, -12, 2.4, pal.frost)
+    m.pit(-5, -17, 3.1, pal.periwinkle)
+    m.pit(1, -16, 1.45, pal.frost)
+    m.trace([(-11, -12), (-9, -15), (-7, -17), (-6, -21)], 1.08, pal.frost)
   elif name == "oberon":
     # Heavily cratered mauve-chalk globe with dark-floored Hamlet/Othello & rays
     m.patch([(-22, -10), (-10, -22), (12, -20), (20, -8), (14, 4), (-8, 2), (-20, -2)], pal.chalk_mid, 0.48)
     for x, y, r in ((-11, -9, 4.0), (11, 9, 3.6), (12, -12, 2.5), (-9, 13, 2.3)):
       m.pit(x, y, r, pal.chalk)
     m.ejecta(-11, -9, 1.4, pal.blush_bright, [(-7, -3), (-2, -8), (5, -4), (2, 4)])
+    for x, y, r in ((-17, 4, 2.6), (-2, -16, 3.1), (5, -18, 1.2),
+                    (18, -4, 1.8), (2, 15, 2.2), (-4, 18, 1.3), (-2, 11, .8)):
+      m.pit(x, y, r, pal.chalk_mauve)
+    # Bright ejecta streaks cut into the old, darker plains.
+    for dx, dy in ((4, -7), (8, -2), (5, 5), (-4, 8), (-8, 3)):
+      m.trace([(11+dx, 9+dy), (11+.6*dx, 9+.62*dy), (11+.31*dx, 9+.31*dy)], .98, pal.chalk)
+    m.trace([(-16, 8), (-13, 12), (-15, 14), (-9, 18), (-6, 19)], 1.6, pal.blush, .74)
   elif name == "ariel":
     # Europa-grade double-beveled bright Kachina Chasmata rift valleys
     m.patch([(-22, -12), (-8, -22), (10, -21), (20, -10), (14, 2), (-10, 0), (-20, -4)], pal.ice, 0.46)
     for vein in (
-        [(-20, -6), (-6, -10), (10, -6), (20, -10)],
-        [(-16, 12), (-2, 8), (12, 14)],
+        [(-22, -6), (-13, -7), (-6, -11), (5, -8), (12, -5), (22, -10)],
+        [(-18, 14), (-8, 11), (-2, 8), (11, 14), (20, 11)],
+        [(-13, -8), (-15, -2), (-12, 5), (-14, 12)],
     ):
-      m.line(vein, 2.4, pal.slate_2, 0.78)
-      m.line(vein, 1.1, pal.frost, 0.94, -0.55)
-      m.line(vein, 0.75, pal.catchlight, 0.88, 0.65)
+      m.line(vein, 3.4, pal.ink, .89)
+      m.line(vein, 1.15, pal.frost, .94, -1.15)
+      m.line(vein, .86, pal.ice, .96, .98)
+    m.trace([(-7, -11), (-2, -15), (6, -16), (9, -20)], 1.8, pal.slate_2)
+    m.trace([(-6, -10), (-1, -14), (6, -15), (12, -21)], 1., pal.frost)
+    m.trace([(-14, 11), (-5, 16), (5, 17), (11, 15)], 2., pal.ice)
+    m.trace([(-11, 14), (-5, 18), (4, 19), (10, 16)], 1.35, pal.frost)
+    m.line([(15, -6), (17, 2), (12, 9), (13, 14)], 1.6, pal.frost)
+    m.pit(-9, -15, 2.4, pal.frost)
     m.pit(12, -14, 2.0, pal.frost)
   elif name == "umbriel":
     # Deep charcoal-ink ancient globe with glowing Wunda Crater bright frost beacon
@@ -425,21 +460,45 @@ def _uranus_moon_map(name: str, rot: float, pal: ThemePalette) -> str:
     m.dab(12, -10, 2.5, pal.ink, 0.90, rough=0.06)
     m.dab(12, -10, 1.1, pal.catchlight, 0.92, rough=0.08)
     m.pit(-11, 11, 2.5, pal.slate_3)
+    # Low-contrast, overlapping basins keep Wunda the brightest landmark.
+    for x, y, r in ((-11, -12, 4.1), (-4, -15, 1.8), (-17, -4, 2.3),
+                    (6, 14, 4.2), (12, 10, 1.6), (-4, 16, 2.6), (18, 2, 2.1)):
+      m.pit(x, y, r, pal.slate_3)
+    m.line([(-17, -9), (-14, -15), (-10, -17), (-5, -16)], .95, pal.periwinkle, .72)
+    m.line([(-1, 13), (3, 19), (8, 20), (12, 15)], 1.12, pal.periwinkle, .75)
+    m.trace([(5, -11), (7, -15), (12, -16), (17, -13)], 1.6, pal.slate_3)
   elif name == "miranda":
     # Iconic nested Inverness Corona chevron + towering Verona Rupes scarp
     m.patch([(-21, -12), (-8, -21), (10, -20), (20, -10), (14, 2), (-8, 2), (-20, -4)], pal.slate_3, 0.46)
-    m.line([(-15, 11), (-4, 2), (6, 10), (16, 2)], 2.4, pal.blush_bright, 0.94)
-    m.line([(-13, 15), (-4, 7), (6, 14), (14, 8)], 1.6, pal.ice, 0.90)
-    m.line([(-11, 18), (-4, 12), (6, 18)], 1.0, pal.catchlight, 0.86)
+    m.patch([(-19, 10), (-7, 2), (5, 8), (17, -2), (17, 14), (6, 21), (-11, 18)], pal.ink, .73)
+    for j, col in enumerate((pal.blush_bright, pal.ice, pal.frost, pal.periwinkle)):
+      ridge = [(-18+j*3, 10+j*2), (-6, 3+j*3), (5, 12+j*2.7), (19-j*2, 1+j*4)]
+      m.trace(ridge, 2.7-j*.3, pal.slate_3)
+      m.trace(ridge, 1.55-j*.18, col, .98, -.56)
+    m.line([(-18, -10), (-6, -14), (8, -10), (18, -13)], 5.6, pal.ink, .77)
     m.line([(-18, -10), (-6, -14), (8, -10)], 2.0, pal.frost, 0.84)
     m.line([(-18, -8.5), (-6, -12.5), (8, -8.5)], 1.0, pal.ink, 0.78)
+    m.trace([(5, -13), (14, -10), (12, -4), (16, -1)], 1.7, pal.frost)
+    m.trace([(8, -15), (18, -11), (15, -5), (19, -1)], 1.65, pal.ice)
+    m.pit(-15, 0, 2.6, pal.periwinkle)
+    m.pit(1, -17, 1.9, pal.chalk)
   elif name == "puck":
     m.patch([(-18, -12), (2, -20), (18, -10), (14, 8), (-10, 10)], pal.chalk, 0.34)
     m.dab(10, -10, 4.2, pal.chalk, 0.78)
     m.dab(11, -11, 2.6, pal.ink, 0.90)
+    m.pit(-11, -11, 3.4, pal.chalk_mauve)
+    m.pit(-7, 12, 5.1, pal.chalk)
+    m.pit(5, 15, 2.5, pal.chalk_mauve)
+    m.trace([(-16, 10), (-13, 15), (-8, 18), (-4, 17)], 1.8, pal.blush)
+    m.trace([(-4, -13), (1, -16), (6, -14), (9, -10)], 1.6, pal.ink)
   else:  # cordelia
     m.patch([(-16, -14), (6, -18), (18, -6), (10, 10), (-12, 6)], pal.frost, 0.38)
-    m.dab(-9, 10, 3.2, pal.frost, 0.76)
+    m.pit(-10, 11, 3.6, pal.frost)
+    for crest in ([(-16, -10), (-5, -14), (5, -11), (15, -13)],
+                  [(-3, 19), (0, 13), (10, 10), (18, 3)]):
+      m.trace(crest, 4.2, pal.ink, .82)
+      m.trace(crest, 1.7, pal.periwinkle, .95, -1.6)
+    m.pit(14, -6, 2.4, pal.ice)
   return "".join(m.ink)
 
 
@@ -472,25 +531,11 @@ def _render_moon(idx: int, spec, w_fast: float, f_fast: float, pal: ThemePalette
     gx = (1.28 if x < 960 else -1.28) + 0.50 * sin(w_fast + idx * 1.6)
     gy = 0.72 + 0.28 * cos(2 * w_fast + idx)
 
-  s = path(cd, pal.ink)
+  strength = {"titania": .56, "oberon": .46, "ariel": .68, "umbriel": .43, "miranda": .53}
+  s = moon_ground(cd, ids.i(f"ground{idx}"), pal, tint, strength.get(name, .40))
   terrain = _uranus_moon_map(name, rot, pal)
-  rim_id = ids.i(f"rim{idx}")
   mid = ids.i(f"m{idx}")
-  rim_g = (
-      f'<linearGradient id="{rim_id}" gradientUnits="userSpaceOnUse" '
-      f'x1="-17" y1="17" x2="17" y2="-17" gradientTransform="rotate({-a})">'
-      f'<stop offset="0" stop-color="{pal.rim_light}" stop-opacity="0"/>'
-      f'<stop offset=".55" stop-color="{pal.rim_light}" stop-opacity="0"/>'
-      f'<stop offset="1" stop-color="{pal.rim_light}" stop-opacity=".9"/>'
-      "</linearGradient>"
-  )
-  lighting = (
-      group(f"rotate({-a})", f'<rect x="-26" y="-26" width="52" height="52" fill="{ids.url("shade")}"/>')
-      + strokes(cd, f"url(#{rim_id})", 2.4)
-  )
-  if illumination:
-    rim_g, lighting = "", ""
-  s += rim_g + f'<clipPath id="{mid}"><path d="{cd}"/></clipPath><g clip-path="url(#{mid})">{terrain}{lighting}</g>'
+  s += moon_terrain(cd, terrain, idx, a, pal, ids, illuminated=bool(illumination))
 
   if is_minor:
     asym_r, asym_y = 0.25 * cos(idx), 0.32 * sin(idx)
@@ -545,6 +590,7 @@ class UranusWallpaper(PlanetWallpaper):
       id_prefix: str = "",
       anim: dict | None = None,
       illumination: str = "",
+      screen_scale: float = 1.,
       moon_shadows: str = "",
       fast_phase: float = 0.0,
       sun: Sun = Sun(-35, .55),
@@ -562,12 +608,15 @@ class UranusWallpaper(PlanetWallpaper):
     globe_shadow, _ = ring_sun.ring_shadows(
         RING_RY_RATIO, ring_scale, shadow_ink(palette),
         bands=URANUS_RING_BANDS, max_r=380,
-        steps=180 if hero else 96, ids=ids,
+        # Keep thin grazing arcs at the same orbital phases in both views.
+        steps=240, ids=ids, refine_edges=True,
         blur_std=1.5 if hero else 1.0,
     )
     umbra_d = ring_sun.ring_umbra_d(RING_RY_RATIO, ring_scale, max_r=380)
-    back_ring = _vertical_ring(False, w_slow, w_fast, palette, ids, d_key, umbra_d, ring_scale=ring_scale)
-    front_ring = _vertical_ring(True, w_slow, w_fast, palette, ids, d_key, umbra_d, ring_scale=ring_scale)
+    back_ring = _vertical_ring(False, w_slow, w_fast, palette, ids, d_key, umbra_d,
+                               ring_scale=ring_scale, screen_scale=screen_scale)
+    front_ring = _vertical_ring(True, w_slow, w_fast, palette, ids, d_key, umbra_d,
+                               ring_scale=ring_scale, screen_scale=screen_scale)
 
     deep_teal = mix(palette.slate_2, palette.mint, 0.34)
     fx, fy = subsolar_focus(sun, 74.0)
@@ -593,10 +642,10 @@ class UranusWallpaper(PlanetWallpaper):
           sun, palette, SvgIds(f"{id_prefix}lit_"),
           slug="uranus", detail=d_key,
           cast_shadows=moon_shadows, ring_shadows=rotated_rsh,
-          fast_phase=fast_phase,
+          fast_phase=fast_phase, screen_scale=screen_scale,
       )
       inner += lighting + "</g>"
-    return p + back_ring + inner + limb_outline(palette) + front_ring
+    return p + back_ring + inner + limb_outline(palette, screen_scale) + front_ring
 
   def render_companions(
       self,
@@ -614,11 +663,6 @@ class UranusWallpaper(PlanetWallpaper):
                      moon_lights[i] if moon_lights else "")
         for i, m in enumerate(MOONS)
     )
-
-  def intro_params(self, k: int) -> dict:
-    p = default_intro_params(k, self.companion_count, list(self.companion_order), n_stars=len(self.stars))
-    p["rings"] = max(0.0, back_out((k - 42.0) / 24.0, 1.8))
-    return p
 
   def draw_frame(self, f_fast: float, f_slow: float, palette: ThemePalette, anim: dict | None = None) -> bytes:
     return orbit_frame(self, MOONS, f_fast, f_slow, palette, anim)

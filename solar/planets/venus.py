@@ -15,14 +15,15 @@ Features (matching Jupiter's flat-cutout + dry-brush standard):
 
 from __future__ import annotations
 
-from math import ceil, copysign, cos, exp, pi, radians, sin, sqrt, tau
+from math import ceil, copysign, cos, exp, pi, sin, sqrt, tau
 from pathlib import Path
 
 from ..base import FAST_FRAMES, LOOP_FRAMES, RADIUS, PlanetWallpaper
 from ..geometry import SYSTEM_FRAMES
 from ..lighting import Sun, subsolar_focus
 from ..orbits import orbit_frame
-from ..svg import SvgIds, group, oval, path, pts_d, render_cut_grad
+from ..surface import jet_stroke
+from ..svg import SvgIds, oval, path, pts_d, render_cut_grad
 from ..theme import ThemePalette, mix
 
 STARS = (
@@ -145,8 +146,8 @@ def _venus_current(i: int, w_slow: float, cut_url: str, pal: ThemePalette, detai
 
   if hero:
     hi_col = mix(pal.sun_core, pal.gold, 0.28)
-    sh_col = mix(pal.peach, pal.ridge_dark, 0.44)
-    uv_col = mix(pal.peach, pal.ridge_dark, 0.36)
+    sh_col = mix(pal.peach, pal.ridge_dark, 0.76)
+    uv_col = mix(pal.ridge_dark, pal.ink, 0.24)
     crest_col = mix(pal.sun_core, pal.blush_bright, 0.30)
     if i not in (0, 10):
       for u0, v0, rx, turn, lon0_co in accents:
@@ -166,6 +167,20 @@ def _venus_current(i: int, w_slow: float, cut_url: str, pal: ThemePalette, detai
           inner.append(project(u, v + side * h))
         ink, op = (hi_col, 0.42 + 0.36 * strength) if side < 0 else (sh_col, 0.30 + 0.40 * strength)
         res += path(pts_d(outer + inner[::-1]), ink, op)
+        # Trace the folded edge through the same westward-moving rolls.
+        # The bright tops break into long streaks at middle latitudes.
+        run = wind * rx
+        edge_v = side * half
+        res += jet_stroke(project, [
+            (u0 - 1.8*run, edge_v - side, 0), (u0 - .48*run, edge_v, .88),
+            (u0, edge_v, 1.1), (u0 + .7*run, edge_v + side, .66),
+            (u0 + (1.4 + strength)*run, edge_v, 0),
+        ], uv_col, .35 + .24*strength, steps=14)
+        if side < 0:
+          res += jet_stroke(project, [
+              (u0 + .15*run, edge_v - 2, 0), (u0 + .70*run, edge_v - 2.9, 1.4),
+              (u0 + 1.27*run, edge_v - 3.8, 1.1), (u0 + 2.55*run, edge_v - 2, 0),
+          ], pal.sun_core, .55 + .26*strength, steps=10)
     # Warped UV-absorber umber shear ribbons + luminous buttercream cloud crests
     if i in (2, 3, 4, 5, 6, 7):
       for k in range(n_waves):
@@ -189,8 +204,29 @@ def _venus_current(i: int, w_slow: float, cut_url: str, pal: ThemePalette, detai
             hc = (1.0 - t * t) ** 1.8 * half * 0.14
             ca.append(project(u, vc - hc))
             cb.append(project(u, vc + hc))
-          res += path(pts_d(a_pts + b_pts[::-1]), uv_col, 0.24 + 0.36 * swoop)
+          res += path(pts_d(a_pts + b_pts[::-1]), uv_col, 0.24 + 0.28 * swoop)
           res += path(pts_d(ca + cb[::-1]), crest_col, 0.26 + 0.36 * swoop)
+          # Venus Express shows a mottled, convective equatorial region
+          # in UV. Break the dark streak into little scalloped cells.
+          if i in (4, 5, 6):
+            bloom = sin(lon_c_co * 3 + ph + w_slow)
+            res += jet_stroke(project, [
+                (c - 48, half, 0), (c - 12, half + 3, 5 + bloom),
+                (c + 14, half + 4 + 3*bloom, 3), (c + 40, half + 5, 0),
+            ], pal.ridge_dark, .23 + .1*bloom, steps=9)
+            for cell in range(6):
+              phase = lon_c_co * 3 + ph + 1.8*cell
+              u = c + (cell - 2.3)*9.4 + 4.1*cos(phase)
+              v = half + 4.8 + 4.0*sin(phase + w_slow)
+              r = 1.4 + .95*cos(phase - w_slow)
+              res += jet_stroke(project, [
+                  (u - 4.2*r, v + 0.9, 0), (u - .8*r, v, r * 0.85),
+                  (u + .5*r, v - .25, .68*r), (u + 2.4*r, v - 0.9, 0),
+              ], uv_col, .20 + .18*swoop, steps=4)
+              res += jet_stroke(project, [
+                  (u - 3.2*r, v - .4, 0), (u - .8*r, v - r * 0.9 - .5, .68),
+                  (u + 1.2*r, v - r * 0.8, 0),
+              ], pal.sun_core, .48, steps=3)
   return res
 
 
@@ -226,6 +262,15 @@ def _polar_collar_dipole(cy: float, y_squash: float, w_slow: float, w_fast: floa
       + path(collar_d, pal.gold, 0.56)
       + path(collar_d, col_dark, 0.38)
   )
+  if hero:
+    # Sweep interrupted ink arcs around the bright polar collar.
+    for turn in (0, pi):
+      a = turn + spin_dir*w_slow
+      res += jet_stroke(cpt, [(a, -12, 0), (a + .5, -12, 2.2),
+                              (a + 1.45, -10, 1.8), (a + 2.6, -12, 0)],
+                        pal.ridge_dark, .82, steps=15)
+      res += jet_stroke(cpt, [(a + .16, -6, 0), (a + .94, -4, 3.2),
+                              (a + 1.84, -6, 0)], pal.sun_core, .85, steps=15)
 
   rolls = (
       (0.0 + spin_dir * w_slow, 24.0 * rx_scale, 0.65, 10.0, 2.4),
@@ -268,9 +313,22 @@ def _polar_collar_dipole(cy: float, y_squash: float, w_slow: float, w_fast: floa
       lb.append(spt(t, r + h))
     res += path(pts_d(la + lb[::-1]), col, _q(op * env))
 
-  for off in (0.0, pi):
-    ang = off + spin_dir * w_slow
-    res += oval(f"{19.0 * rx_scale * cos(ang):.2f}", f"{cy + 4.5 * sin(ang):.2f}", 8.5 * rx_scale, 2.6, pal.ejecta_core, 0.78)
+  # Fluid asymmetric S-dipole vortex tongues replacing twin hard ovals
+  for idx_d, (off, col, op, span, r_start, r_end, wid) in enumerate((
+      (0.0, pal.sun_core, 0.66, 2.3, 28.0 * rx_scale, 7.5 * rx_scale, 3.0),
+      (pi + 0.14, pal.ejecta_core, 0.62, 2.1, 25.0 * rx_scale, 6.5 * rx_scale, 2.6),
+  )):
+    s0 = off + spin_dir * w_slow
+    ta, tb = [], []
+    n_t = 18 if hero else 10
+    for j in range(n_t + 1):
+      u = j / n_t
+      ang = s0 + spin_dir * span * u
+      r = r_start + (r_end - r_start) * (u ** 0.9)
+      h = wid * (sin(pi * u) ** 0.92) * (1.0 - 0.18 * idx_d)
+      ta.append(spt(ang, max(2.0, r - h)))
+      tb.append(spt(ang, r + h))
+    res += path(pts_d(ta + tb[::-1]), col, op)
   return res
 
 

@@ -1,9 +1,10 @@
 post_install() {
   cat <<'EOF'
 ==> Run as your desktop user to install the prebuilt Catppuccin collection
-    with live transitions (OWE 0.2.20, VA-API HEVC, base-devel, git, meson, ninja):
+    with live transitions (OWE 0.2.20, base-devel, git, meson, ninja, curl).
+    The player uses a 4K H.264 overview and 1600x1600 HEVC portraits.
       omarchy-solar-live install
-==> For ordinary Catppuccin playback without the camera:
+==> For ordinary Catppuccin playback with curl and the stock player:
       omarchy-solar-live wallpapers
 ==> To render your own theme:
       omarchy-solar build all --theme current --encoder auto

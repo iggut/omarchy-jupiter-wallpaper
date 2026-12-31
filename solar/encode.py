@@ -7,12 +7,11 @@ import concurrent.futures as cf
 import os
 import shutil
 import subprocess as sp
-import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .backdrop import render_outer_backdrop_svg
-from .base import FPS, INTRO_FPS, INTRO_FRAMES, LOOP_FRAMES
+from .base import FPS, INTRO_FPS, INTRO_FRAMES
 from .raster import crop_svg_viewport, rasterize_svg_png, render_svg_raw_bgr0
 
 if TYPE_CHECKING:
@@ -28,11 +27,6 @@ _VAAPI_VF = (
 )
 _VAAPI_CACHE: dict[str | None, str | None] = {}
 _VAAPI_HEVC_CACHE: dict[str | None, str | None] = {}
-
-# Solo loop exact 1:1 4K center: 800x800 SVG units -> 1600x1600 in 4K at (1120, 280)
-_SOLO_LOOP_CROP = (560, 140, 800, 800)
-_SOLO_LOOP_RENDER = 1600
-_SOLO_LOOP_PAD = (1120, 280)
 
 # ProcessPoolExecutor per-worker state
 _WORKER_WP: PlanetWallpaper | None = None
@@ -196,13 +190,6 @@ def _color_args(encoder: str) -> list[str]:
   return args
 
 
-def _void_hex_color(palette: ThemePalette) -> str:
-  raw = palette.void.lstrip("#")
-  if len(raw) == 6:
-    return f"0x{raw}"
-  return "0x000000"
-
-
 def _build_raw_loop_cmd(
     *,
     in_w: int,
@@ -214,10 +201,7 @@ def _build_raw_loop_cmd(
     vaapi_device: str | None,
     portrait_path: Path | None = None,
     portrait_hevc_dev: str | None = None,
-    solo_pad: tuple[int, int] | None = None,
-    solo_scale: int | None = None,
-    void_color: str = "0x000000",
-    backdrop_png: Path | None = None,
+    overview_loop: bool = False,
 ) -> list[str]:
   cmd = ["ffmpeg", "-loglevel", "error", "-y"]
   if encoder == "vaapi":
@@ -226,87 +210,19 @@ def _build_raw_loop_cmd(
   elif portrait_path is not None and portrait_hevc_dev is not None:
     cmd.extend(["-vaapi_device", portrait_hevc_dev])
 
-  if backdrop_png is not None:
-    cmd.extend(["-loop", "1", "-framerate", str(fps), "-i", str(backdrop_png)])
-
   cmd.extend([
       "-f", "rawvideo", "-pix_fmt", "bgr0", "-s", f"{in_w}x{in_h}", "-r", str(fps), "-i", "-",
   ])
 
   main_fmt = _VAAPI_VF if encoder == "vaapi" else "scale=out_color_matrix=smpte170m:out_range=tv,format=yuv420p"
 
-  if backdrop_png is not None:
-    px, py = solo_pad if solo_pad is not None else (0, 0)
-    fg_prep = f"scale={solo_scale}:{solo_scale}:flags=lanczos,format=rgb24" if solo_scale is not None else "format=rgb24"
-    if portrait_path is not None:
-      use_hevc = portrait_hevc_dev is not None and (encoder == "vaapi" or vaapi_device is None)
-      p_fmt = _VAAPI_VF if use_hevc else "scale=out_color_matrix=smpte170m:out_range=tv,format=yuv420p"
-      fc = (
-          f"[1:v]split=2[p_in][fg];"
-          f"[0:v]format=rgb24[bg];"
-          f"[fg]{fg_prep}[fg_rgb];"
-          f"[bg][fg_rgb]overlay={px}:{py}:shortest=1:format=rgb[m_rgb];"
-          f"[m_rgb]{main_fmt}[m_out];"
-          f"[p_in]{p_fmt}[p_out]"
-      )
-      cmd.extend(["-filter_complex", fc])
-      cmd.extend(["-map", "[m_out]"])
-      if encoder == "vaapi":
-        cmd.extend(["-c:v", "h264_vaapi", "-qp", "12", "-profile:v", "high", "-g", str(gop), "-bf", "0"])
-      else:
-        cmd.extend([
-            "-c:v", "libx264", "-threads", "10", "-preset", "fast", "-crf", "12",
-            "-profile:v", "high", "-level:v", "6.0", "-g", str(gop), "-bf", "0", "-sc_threshold", "0",
-        ])
-      cmd.extend(_color_args(encoder))
-      cmd.extend(["-movflags", "+faststart+write_colr", str(out_path)])
-
-      cmd.extend(["-map", "[p_out]"])
-      if use_hevc:
-        cmd.extend(["-c:v", "hevc_vaapi", "-qp", "12", "-g", str(gop), "-bf", "0"])
-        cmd.extend(_color_args("vaapi"))
-      else:
-        cmd.extend([
-            "-c:v", "libx264", "-threads", "6", "-preset", "fast", "-crf", "12",
-            "-profile:v", "high", "-g", str(gop), "-bf", "0", "-sc_threshold", "0",
-        ])
-        cmd.extend(_color_args("x264"))
-      cmd.extend(["-movflags", "+faststart+write_colr", str(portrait_path)])
-      return cmd
-
-    fc = (
-        f"[0:v]format=rgb24[bg];"
-        f"[1:v]{fg_prep}[fg_rgb];"
-        f"[bg][fg_rgb]overlay={px}:{py}:shortest=1:format=rgb[m_rgb];"
-        f"[m_rgb]{main_fmt}[m_out]"
-    )
-    cmd.extend(["-filter_complex", fc, "-map", "[m_out]"])
-    if encoder == "vaapi":
-      cmd.extend(["-c:v", "h264_vaapi", "-qp", "12", "-profile:v", "high", "-g", str(gop), "-bf", "0"])
-    else:
-      cmd.extend([
-          "-c:v", "libx264", "-threads", "10", "-preset", "fast", "-crf", "12",
-          "-profile:v", "high", "-level:v", "6.0", "-g", str(gop), "-bf", "0", "-sc_threshold", "0",
-      ])
-    cmd.extend(_color_args(encoder))
-    cmd.extend(["-movflags", "+faststart+write_colr", str(out_path)])
-    return cmd
-
-  # Build main RGB->4K transform (pad strictly in RGB space BEFORE YUV matrix conversion).
-  main_rgb_steps: list[str] = []
-  if solo_scale is not None:
-    main_rgb_steps.append(f"scale={solo_scale}:{solo_scale}:flags=lanczos")
-  if solo_pad is not None:
-    px, py = solo_pad
-    main_rgb_steps.append(f"pad=3840:2160:{px}:{py}:color={void_color}")
-  main_rgb = ",".join(main_rgb_steps)
-
-  main_vf = f"{main_rgb},{main_fmt}" if main_rgb else main_fmt
-
+  # The portrait and the full view must sample the same evolving sky. Split
+  # before RGB conversion so even the corners of the compact stream agree.
   if portrait_path is not None:
     use_hevc = portrait_hevc_dev is not None and (encoder == "vaapi" or vaapi_device is None)
     p_fmt = _VAAPI_VF if use_hevc else "scale=out_color_matrix=smpte170m:out_range=tv,format=yuv420p"
-    fc = f"[0:v]split=2[p_in][m_in];[p_in]{p_fmt}[p_out];[m_in]{main_vf}[m_out]"
+    fc = (f"[0:v]split=2[p_in][m_in];[p_in]crop=1600:1600:1120:280,{p_fmt}[p_out];"
+          f"[m_in]{main_fmt}[m_out]")
     cmd.extend(["-filter_complex", fc])
 
     # Main 4K H.264 output
@@ -335,9 +251,12 @@ def _build_raw_loop_cmd(
     cmd.extend(["-movflags", "+faststart+write_colr", str(portrait_path)])
     return cmd
 
-  cmd.extend(["-vf", main_vf])
+  cmd.extend(["-vf", main_fmt])
   if encoder == "vaapi":
-    cmd.extend(["-c:v", "h264_vaapi", "-qp", "12", "-profile:v", "high", "-g", str(gop), "-bf", "0"])
+    # Preserve the fine variations in the Sun and the surrounding nebula.
+    # At QP 12, refreshing the full frame can cause a visible pulse every two seconds.
+    qp = "8" if overview_loop else "12"
+    cmd.extend(["-c:v", "h264_vaapi", "-qp", qp, "-profile:v", "high", "-g", str(gop), "-bf", "0"])
   else:
     cmd.extend([
         "-c:v", "libx264", "-threads", "10", "-preset", "fast", "-crf", "12",
@@ -516,10 +435,6 @@ def build_loop_mp4(
   outputs: list[tuple[Path, Path]] = [(tmp_main, out_mp4)]
 
   is_solo = wallpaper.slug != "solar-system"
-  crop = _SOLO_LOOP_CROP if is_solo else None
-  in_w, in_h = (_SOLO_LOOP_RENDER, _SOLO_LOOP_RENDER) if is_solo else (3840, 2160)
-  solo_pad = _SOLO_LOOP_PAD if is_solo else None
-
   tmp_portrait: Path | None = None
   portrait_hevc_dev: str | None = None
   if is_solo and portrait_out is not None:
@@ -528,53 +443,28 @@ def build_loop_mp4(
     outputs.append((tmp_portrait, portrait_out))
     portrait_hevc_dev = detect_vaapi_hevc_device(resolved_dev or vaapi_device) if resolved_enc == "vaapi" else None
 
-  def _run_with_backdrop(backdrop_png: Path | None) -> None:
-    cmd = _build_raw_loop_cmd(
-        in_w=in_w,
-        in_h=in_h,
-        fps=FPS,
-        gop=gop,
-        out_path=tmp_main,
-        encoder=resolved_enc,
-        vaapi_device=resolved_dev,
-        portrait_path=tmp_portrait,
-        portrait_hevc_dev=portrait_hevc_dev,
-        solo_pad=solo_pad,
-        solo_scale=None,
-        void_color=_void_hex_color(palette),
-        backdrop_png=backdrop_png,
-    )
-    _encode_raw_stream(
-        cmd=cmd,
-        wallpaper=wallpaper,
-        palette=palette,
-        mode="loop",
-        crop=crop,
-        out_w=in_w,
-        out_h=in_h,
-        frames=total_frames,
-        workers=workers,
-        outputs=outputs,
-    )
-
-  if is_solo:
-    bg_png_bytes = rasterize_svg(render_outer_backdrop_svg(wallpaper, palette), width=3840)
-    if portrait_out is not None:
-      bg_path = portrait_out.with_name(f"{wallpaper.stem}-bg.png")
-      tmp_bg = bg_path.with_suffix(".tmp.png")
-      tmp_bg.write_bytes(bg_png_bytes)
-      tmp_bg.replace(bg_path)
-      _run_with_backdrop(bg_path)
-      # Ensure backdrop mtime >= finished loop mtime so live/solar.h accepts the crop+backdrop pair.
-      os.utime(bg_path, None)
-    else:
-      with tempfile.TemporaryDirectory(prefix="omarchy-solar-bg-") as tmp_dir:
-        bg_path = Path(tmp_dir) / f"{wallpaper.stem}-bg.png"
-        bg_path.write_bytes(bg_png_bytes)
-        _run_with_backdrop(bg_path)
-  else:
-    _run_with_backdrop(None)
+  cmd = _build_raw_loop_cmd(
+      in_w=3840, in_h=2160, fps=FPS, gop=gop, out_path=tmp_main,
+      encoder=resolved_enc, vaapi_device=resolved_dev,
+      portrait_path=tmp_portrait, portrait_hevc_dev=portrait_hevc_dev, overview_loop=not is_solo,
+  )
+  _encode_raw_stream(
+      cmd=cmd, wallpaper=wallpaper, palette=palette, mode="loop",
+      crop=None, out_w=3840, out_h=2160, frames=total_frames, workers=workers, outputs=outputs,
+  )
+  if is_solo and portrait_out is not None:
+    write_backdrops(wallpaper, palette, portrait_out.parent)
   return out_mp4
+
+
+def write_backdrops(wallpaper: PlanetWallpaper, palette: ThemePalette, directory: Path) -> None:
+  """Write the compatibility still first, then the matching live gas and star layers."""
+  for suffix, atlas in (("bg", False), ("flow", True)):
+    svg = render_outer_backdrop_svg(wallpaper, palette, atlas=atlas)
+    target = directory / f"{wallpaper.stem}-{suffix}.png"
+    tmp = target.with_suffix(".tmp.png")
+    tmp.write_bytes(rasterize_svg(svg))
+    tmp.replace(target)
 
 
 def build_intro_mp4(
@@ -594,7 +484,6 @@ def build_intro_mp4(
 
   crop = None
   in_w, in_h = 3840, 2160
-  solo_pad = None
 
   cmd = _build_raw_loop_cmd(
       in_w=in_w,
@@ -604,9 +493,6 @@ def build_intro_mp4(
       out_path=tmp,
       encoder=resolved_enc,
       vaapi_device=resolved_dev,
-      solo_pad=solo_pad,
-      solo_scale=None,
-      void_color=_void_hex_color(palette),
   )
   _encode_raw_stream(
       cmd=cmd,
